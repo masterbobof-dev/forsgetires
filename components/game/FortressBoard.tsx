@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Flag, HelpCircle, Volume2, VolumeX, X, Plus, Minus, Maximize2, Crosshair } from 'lucide-react';
+import { Flag, HelpCircle, Pause, Play, Volume2, VolumeX, X, Plus, Minus, Maximize2, Crosshair } from 'lucide-react';
 import {
   makeReplayer, GOLD, wallEdges, closedSquares, innerDot, march, canAct, dist, canDot, canBuild, reach, targets, hireSpots, income, buildingAt, unitAt, home, players,
-  COST, HP, HIRED_AT, NAMES_UA, WIN_SCORE, MAX_ROUNDS, LAND_PER_POINT, type Action, type BuildKind, type UnitKind, type FState,
+  COST, HP, HIRED_AT, NAMES_UA, LAND_PER_POINT, LIVE_TICK, liveTick, type BotLevel, type Action, type BuildKind, type UnitKind, type FState,
 } from './fortress';
 import { buildFx, useFx, unitPose, aimAt, dropOffset, appearScale, shakeOffset, Tank, HeavyTank, Soldier, FxLayer, HealthBar } from './fortressFx';
 import { play, unlockSound, soundOn, setSoundOn } from './sound';
@@ -56,17 +56,19 @@ export const Building: React.FC<{ x: number; y: number; color: string; k: BuildK
 const calm = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** the game state, replayed once and then moved forward only by the new actions */
-const useFortState = (actions: Action[], n: number, size: [number, number]) => {
+const useFortState = (actions: Action[], n: number, size: [number, number], live: boolean) => {
   const replayer = useRef(makeReplayer());
-  return useMemo(() => replayer.current(actions, n, size), [actions, n, size[0], size[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => replayer.current(actions, n, size, live), [actions, n, size[0], size[1], live]); // eslint-disable-line react-hooks/exhaustive-deps
 };
 
 const FortressBoard: React.FC<{
   actions: Action[]; n: number; size: [number, number]; me: number; vsBot: boolean; joined: boolean; busy: boolean;
   onAct: (a: Action) => void;
+  /** the live game against computers (real time): the board itself moves the world on, a round every LIVE_TICK ms */
+  live?: boolean; level?: BotLevel; onBatch?: (list: Action[]) => void;
   footer?: React.ReactNode;
-}> = ({ actions, n, size, me, vsBot, joined, busy, onAct, footer }) => {
-  const s = useFortState(actions, n, size);
+}> = ({ actions, n, size, me, vsBot, joined, busy, onAct, live = false, level = 'normal', onBatch, footer }) => {
+  const s = useFortState(actions, n, size, live);
   const { fx, now, add, busyUntil } = useFx();
   // the pictures are loaded at once, so the first explosion is not empty
   useEffect(() => { for (const f of ['wall', 'pillar', 'wallbroken', 'boom', 'smoke', 'shell', 'wreck', 'soldier-dead', 'rubble', 'crater', 'market', 'barracks', ...players(s).flatMap(p => [`tank${p}`, `tower${p}`, `soldier${p}`, `soldier${p}-fire`, ...[0, 1, 2, 3].map(k => `soldier${p}-run${k}`)])]) new Image().src = `/game/${f}.webp`; }, []);
@@ -80,13 +82,37 @@ const FortressBoard: React.FC<{
   const turretDir = useRef(new Map<number, number>());
   const boxRef = useRef<HTMLDivElement>(null);
   const myTurn = !!me && s.turn === me && !s.winner && joined;
-  const unit = sel != null ? s.units.find(u => u.id === sel && u.p === me && !u.acted) : undefined;
+  const unit = sel != null ? s.units.find(u => u.id === sel && u.p === me && (live || !u.acted)) : undefined;
 
   // ---- squads (as in real-time strategies): pick soldiers and tanks, show a point — they march there turn after turn,
   // shooting enemies on the way. Orders to units do not use the two actions of the turn.
   const [squadMode, setSquadMode] = useState(false);
   const [squad, setSquad] = useState<number[]>([]);
   const [orders, setOrders] = useState<Record<number, number>>({});
+  // ---- the live game: the world goes on by itself. Every round: the commands that waited, what my units do
+  // by themselves (orders, guarding, work), then the computers. «В атаку» sends every fighter on the nearest enemy.
+  const [stance, setStance] = useState<'guard' | 'attack'>('guard');
+  const [paused, setPaused] = useState(false);
+  const queue = useRef<Action[]>([]);
+  const [queued, setQueued] = useState(0);
+  const liveRef = useRef({ s, orders, stance, paused });
+  liveRef.current = { s, orders, stance, paused };
+  useEffect(() => {
+    if (!live || !onBatch) return;
+    const t = setInterval(() => {
+      const c = liveRef.current;
+      if (c.s.winner || c.paused || document.hidden || c.s.turn !== me) return;
+      const list = liveTick(c.s, me, c.orders, c.stance, queue.current, level);
+      setQueued(queue.current.length);
+      if (list.length) onBatch(list);
+    }, LIVE_TICK);
+    return () => clearInterval(t);
+  }, [live, me, level]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** a command of the player: at once while he has actions left in this round, else it waits for the next round */
+  const cmd = (a: Action) => {
+    if (!live || s.actions > 0) { onAct(a); return; }
+    if (queue.current.length < 9) { queue.current.push(a); setQueued(queue.current.length); }
+  };
   const myUnits = s.units.filter(u => u.p === me);
   /** places around a point, nearest first: the point, then the ring around it, then the next ring */
   const formation = (c: number, n: number) => {
@@ -110,20 +136,20 @@ const FortressBoard: React.FC<{
   // the orders are carried out by themselves, one unit after another
   const lastSent = useRef(-1);
   useEffect(() => {
-    if (!myTurn || busy || lastSent.current === actions.length) return;
+    if (live || !myTurn || busy || lastSent.current === actions.length) return;
     for (const [id, goal] of Object.entries(orders)) {
       const u = s.units.find(x => x.id === +id && x.p === me);
       const a = u && march(s, u, goal);
       if (a) { lastSent.current = actions.length; onAct(a); return; }
     }
   }, [s, myTurn, busy, orders]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ordersPending = myTurn && Object.entries(orders).some(([id, goal]) => { const u = s.units.find(x => x.id === +id && x.p === me); return !!(u && march(s, u, goal)); });
+  const ordersPending = !live && myTurn && Object.entries(orders).some(([id, goal]) => { const u = s.units.find(x => x.id === +id && x.p === me); return !!(u && march(s, u, goal)); });
 
   // ---- the turn ends by itself when the two actions are used and no soldier or tank can do anything more
   const sentEnd = useRef(-1);
   const unitsCanAct = myUnits.some(u => canAct(s, u));
   useEffect(() => {
-    if (myTurn && s.actions <= 0 && !unitsCanAct && !ordersPending && sentEnd.current !== actions.length) { sentEnd.current = actions.length; onAct({ t: 'end' }); }
+    if (!live && myTurn && s.actions <= 0 && !unitsCanAct && !ordersPending && sentEnd.current !== actions.length) { sentEnd.current = actions.length; onAct({ t: 'end' }); }
   }, [myTurn, s.actions, actions.length, unitsCanAct, ordersPending]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setSel(null); }, [s.turn]);
 
@@ -205,6 +231,13 @@ const FortressBoard: React.FC<{
     // tracks on the paper: tanks leave two caterpillar lines, soldiers and workers a line of steps
     const moves = ev.filter((e): e is Extract<typeof e, { k: 'move' }> => e.k === 'move');
     if (moves.length) setTracks(tr => [...tr, ...moves.map(m => ({ pts: m.path.map(pos), unit: m.unit, round: s.round }))].slice(-80));
+    if (live) {
+      // everything of the round at the same time; drives take the whole round
+      if (calm || ev.length > 260) return;
+      const t = performance.now();
+      for (const g of s.freshGroups || []) { const list = buildFx(g, pos, PCOLORS, t, { moveMs: LIVE_TICK * 0.92 }); add(list); for (const f of list) if (f.sound && Math.random() < 0.6) play(f.sound, f.t0 - t); }
+      return;
+    }
     if (!ev.length || calm || ev.length > 80) return;
     // a squad marches together: moves do not wait for other moves
     const list = buildFx(ev, pos, PCOLORS, busyUntil(ev.every(e => e.k === 'move')));
@@ -237,7 +270,8 @@ const FortressBoard: React.FC<{
       }
       return;
     }
-    if (own && own.p === me && !own.acted) { setSel(own.id === sel ? null : own.id); return; }
+    if (own && own.p === me && (live || !own.acted)) { setSel(own.id === sel ? null : own.id); return; }
+    if (unit && live) { setOrders(o => ({ ...o, [unit.id]: i })); setSel(null); return; } // the unit goes there by itself
     if (unit) {
       setOrders(o => { const n = { ...o }; delete n[unit.id]; return n; });
       if (targetSet.has(i)) { onAct({ t: 'attack', u: unit.id, i }); setSel(null); return; }
@@ -245,9 +279,9 @@ const FortressBoard: React.FC<{
       // further than one turn: the unit marches there over the next turns
       setOrders(o => ({ ...o, [unit.id]: i })); setSel(null); return;
     }
-    if (tool === 'dot' && canDot(s, me, i)) onAct({ t: 'dot', i });
-    else if (isBuild(tool) && canBuild(s, me, tool, i)) { onAct({ t: 'build', k: tool, i }); setTool('dot'); }
-    else if (isUnit(tool) && hireSet.has(i) && s.gold[me] >= COST[tool]) { onAct({ t: 'hire', k: tool, i }); setTool('dot'); }
+    if (tool === 'dot' && canDot(s, me, i)) cmd({ t: 'dot', i });
+    else if (isBuild(tool) && canBuild(s, me, tool, i)) { cmd({ t: 'build', k: tool, i }); setTool('dot'); }
+    else if (isUnit(tool) && hireSet.has(i) && s.gold[me] >= COST[tool]) { cmd({ t: 'hire', k: tool, i }); setTool('dot'); }
   };
 
   // walls: every closed figure of points (even a small square) and the rings of the cities
@@ -259,6 +293,7 @@ const FortressBoard: React.FC<{
   const status = s.winner
     ? (s.winner === 99 ? 'Нічия!' : s.winner === me ? 'Ви перемогли! 🎉' : `Перемогли ${PNAMES[s.winner].toLowerCase()}`)
     : !joined ? 'Чекаємо всіх гравців'
+    : live ? (paused ? 'Пауза' : 'Жива гра')
     : myTurn ? `Ваш хід · дій: ${s.actions}`
     : vsBot ? `Ходять ${PNAMES[s.turn].toLowerCase()} (бот)…` : `Ходять ${PNAMES[s.turn].toLowerCase()}…`;
   const toolOk = (k: Tool) => k === 'dot' || (isUnit(k)
@@ -275,12 +310,15 @@ const FortressBoard: React.FC<{
             ● {s.score[p]}{p === me ? ' (ви)' : ''}
           </span>
         ))}
-        <span className="ml-auto text-zinc-500 text-[11px]">Раунд {Math.min(s.round, MAX_ROUNDS)}/{MAX_ROUNDS} · до {WIN_SCORE}</span>
+        <span className="ml-auto text-zinc-500 text-[11px]">{live
+          ? (() => { const left = Math.max(0, Math.round(((s.maxRounds - s.round) * LIVE_TICK) / 1000)); return `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} · до ${s.winScore}`; })()
+          : `Раунд ${Math.min(s.round, s.maxRounds)}/${s.maxRounds} · до ${s.winScore}`}</span>
       </div>
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="text-[#FFC300] font-black text-sm">💰 {s.gold[mine]} <span className="text-zinc-500 font-bold text-xs">(+{income(s, mine)})</span></span>
         <span className={`text-sm font-bold ${myTurn ? 'text-[#FFC300]' : 'text-zinc-400'}`}>{status}</span>
         <span className="flex items-center gap-2">
+          {live && <button onClick={() => setPaused(x => !x)} aria-label={paused ? 'Продовжити' : 'Пауза'} className="text-zinc-400">{paused ? <Play size={20} /> : <Pause size={20} />}</button>}
           <button onClick={() => { unlockSound(); setSoundOn(!sound); setSound(!sound); }} aria-label={sound ? 'Вимкнути звук' : 'Увімкнути звук'} className="text-zinc-400">{sound ? <Volume2 size={20} /> : <VolumeX size={20} />}</button>
           <button onClick={() => setHelp(true)} aria-label="Правила" className="text-zinc-400"><HelpCircle size={20} /></button>
         </span>
@@ -360,7 +398,7 @@ const FortressBoard: React.FC<{
             return (
               <g key={`b${b.id}`}>
                 <Building x={x} y={y} color={PCOLORS[b.p]} k={b.k} p={b.p} left={b.left} />
-                <HealthBar x={x} y={y - (b.k === 'mine' ? 30 : b.k === 'tower' ? 22 : 12)} hp={b.hp} max={HP[b.k]} w={14} />
+                <HealthBar x={x} y={y - (b.k === 'mine' ? 30 : b.k === 'tower' ? 22 : 12)} hp={b.hp} max={HP[b.k] * (live ? 2 : 1)} w={14} />
               </g>
             );
           })}
@@ -374,7 +412,7 @@ const FortressBoard: React.FC<{
             if (u.k === 'heavy') { if (pose.dir != null) hullDir.current.set(u.id, pose.dir); if (aim) turretDir.current.set(u.id, aim.dir); }
             const sc = appearScale(fx, now, u.i);
             return (
-              <g key={`u${u.id}`} opacity={u.p === me && u.acted && myTurn && !pose.p ? 0.55 : 1}>
+              <g key={`u${u.id}`} opacity={!live && u.p === me && u.acted && myTurn && !pose.p ? 0.55 : 1}>
                 {u.k === 'heavy'
                   ? <g transform={sc !== 1 ? `translate(${x},${y}) scale(${Math.max(0, sc)}) translate(${-x},${-y})` : undefined}><HeavyTank x={x} y={y} p={u.p} dir={pose.dir ?? hullDir.current.get(u.id) ?? dir} aim={aim?.dir ?? turretDir.current.get(u.id)} kick={aim?.kick} hop={pose.hop} /></g>
                   : u.k === 'tank'
@@ -428,13 +466,21 @@ const FortressBoard: React.FC<{
             className={`flex-1 h-9 rounded-xl text-xs font-black border ${squadMode ? 'bg-cyan-500 text-black border-cyan-400' : 'bg-zinc-900 text-white border-zinc-700'}`}>⚔️ Загін{squad.length ? ` (${squad.length})` : ''}</button>
           <button onClick={() => { setSquad(myUnits.map(u => u.id)); setSquadMode(true); setSel(null); }}
             className="flex-1 h-9 rounded-xl text-xs font-black border bg-zinc-900 text-white border-zinc-700">Усі бійці ({myUnits.length})</button>
+          {live && <button onClick={() => { setStance(x => (x === 'attack' ? 'guard' : 'attack')); setOrders({}); }}
+            className={`flex-1 h-9 rounded-xl text-xs font-black border ${stance === 'attack' ? 'bg-red-600 text-white border-red-500' : 'bg-zinc-900 text-white border-zinc-700'}`}>{stance === 'attack' ? '🔥 Атакуємо!' : '🔥 В атаку'}</button>}
           {Object.keys(orders).length > 0 && <button onClick={() => setOrders({})} className="h-9 px-3 rounded-xl text-xs font-black border bg-zinc-900 text-red-400 border-zinc-700">Стоп</button>}
         </div>
       )}
       {/* buildings and units: the same pictures as on the map; the bar scrolls sideways */}
       <div className="flex gap-1 mt-2 overflow-x-auto pb-1 -mx-1 px-1" style={{ scrollbarWidth: 'none' }}>
         {TOOLS.map(t => (
-          <button key={t.k} onClick={() => { setTool(t.k); setSel(null); }} disabled={!myTurn || !toolOk(t.k)}
+          <button key={t.k} disabled={!myTurn || !toolOk(t.k)}
+            onClick={() => {
+              setSel(null);
+              // the live game: a unit is hired with one tap, it comes out at its building on the side of the enemy
+              if (live && isUnit(t.k)) { const hs = hireSpots(s, me, t.k); if (hs.length) cmd({ t: 'hire', k: t.k, i: hs[hs.length >> 1] }); return; }
+              setTool(t.k);
+            }}
             className={`shrink-0 w-[64px] rounded-xl pt-1 pb-1 flex flex-col items-center border text-[10px] font-bold leading-tight disabled:opacity-35 ${tool === t.k ? 'bg-[#FFC300] text-black border-[#FFC300]' : 'bg-[#fdfdf8] text-zinc-800 border-zinc-300'}`}>
             <span className="h-8 w-full flex items-center justify-center">
               {t.k === 'mine' ? <MineIcon /> : <img src={toolPic(t.k, mine)} alt="" className={`max-h-8 max-w-[52px] object-contain ${t.k === 'tank' ? 'rotate-90 max-h-[52px] max-w-8' : ''}`} />}
@@ -446,6 +492,11 @@ const FortressBoard: React.FC<{
       </div>
       <p className="text-[11px] text-zinc-500 text-center mt-1">
         {squadMode ? (squad.length ? 'Тепер торкніться точки на полі: загін піде туди строєм і битиметься по дорозі. Можна ще обвести бійців рамкою.' : 'Торкніться своїх бійців або обведіть їх рамкою пальцем, щоб зібрати загін')
+          : live ? (unit ? 'Торкніться місця на полі — боєць піде туди сам і битиметься дорогою'
+            : queued ? `У черзі команд: ${queued} — виконаються за мить (до ${s.apt} дій за раунд)`
+            : tool === 'dot' ? 'Гра жива: бійці самі охороняють і стріляють, робітники самі працюють. Ставте точки, будуйте, наймайте — і командуйте: «Загін», «В атаку».'
+            : tool === 'mine' ? 'Зелені кола — золото, яке ви тримаєте'
+            : 'Зелені точки — де можна будувати (всередині вашого міста)')
           : myTurn && s.actions <= 0 && unitsCanAct ? 'Дії скінчилися. Можна ще походити бійцями або натиснути «Кінець ходу».'
           : unit ? `${NAMES_UA[unit.k]}: жовті точки — куди їхати, червоні кола — по кому бити. Далека точка — піде туди за кілька ходів.`
           : isUnit(tool) ? (tool === 'soldier' ? 'Зелені точки — де з’явиться біля казарми' : tool === 'worker' ? 'Зелені точки — де з’явиться біля житла' : 'Зелені точки — де з’явиться біля заводу')
@@ -454,7 +505,7 @@ const FortressBoard: React.FC<{
           : 'Зелені точки — де можна будувати (всередині вашого міста)'}
       </p>
       <div className="flex justify-center gap-2 mt-2 flex-wrap">
-        {myTurn && <button onClick={() => onAct({ t: 'end' })} className={`h-10 px-3 rounded-xl font-bold text-sm flex items-center gap-1 whitespace-nowrap ${s.actions <= 0 ? 'bg-[#FFC300] text-black' : 'bg-zinc-800 text-white'}`}><Flag size={16} /> Кінець ходу</button>}
+        {myTurn && !live && <button onClick={() => onAct({ t: 'end' })} className={`h-10 px-3 rounded-xl font-bold text-sm flex items-center gap-1 whitespace-nowrap ${s.actions <= 0 ? 'bg-[#FFC300] text-black' : 'bg-zinc-800 text-white'}`}><Flag size={16} /> Кінець ходу</button>}
         {footer}
       </div>
 
@@ -462,7 +513,9 @@ const FortressBoard: React.FC<{
         <div className="fixed inset-0 z-[300] bg-black/80 flex items-end sm:items-center justify-center p-3" onClick={() => setHelp(false)}>
           <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 max-w-md w-full max-h-[85vh] overflow-y-auto text-sm text-zinc-300 space-y-2" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center"><b className="text-white text-base">Правила «Фортеці»</b><button onClick={() => setHelp(false)} aria-label="Закрити"><X size={20} /></button></div>
-            <p>• Грають 2–4 гравці по черзі. За хід — <b>2 дії</b>: точка, будівля, найм, хід або постріл бійця.</p>
+            {live
+              ? <p>• <b>Жива гра</b>: світ не чекає — щосекунди всі бійці, башти й робітники діють самі. Ваші бійці самі стріляють у ворога поруч і кидаються на тих, хто підійшов близько; робітники самі йдуть на будову, до шахти чи в ліс. Ви ставите точки, будуєте, наймаєте (до {s.apt} дій за раунд, зайві стають у чергу) і командуєте: торкніться бійця і місця на полі, зберіть «Загін», або натисніть <b>«В атаку»</b> — усі підуть на найближчого ворога. Кнопка ⏸ — пауза.</p>
+              : <p>• Грають 2–4 гравці по черзі. За хід — <b>2 дії</b>: точка, будівля, найм, хід або постріл бійця.</p>}
             <p>• Замкнене коло з ваших точок — <b>місто</b> (заштриховане вашим кольором). Всередині можна будувати, місто щоходу дає <b>золото</b>.</p>
             <p>• <b>Будівлі</b> (тільки всередині свого замкненого міста): <b>башта</b> (5) стріляє наприкінці ходу; <b>цитадель</b> (10) — міцна, стріляє далі й сильніше, тримає оборону міста; <b>казарма</b> (4) — наймає воїнів; <b>завод</b> (6) — наймає танки; <b>ринок</b> (6) — +2 золота; <b>житло</b> (3) — +1 золото; <b>шпиталь</b> (4) — лікує бійців поруч.</p>
             <p>• <b>Бійці</b>: <b>воїн</b> (3) — ходить на 2, б'є поруч; <b>легкий танк</b> (6) — швидкий, стріляє на 2; <b>важкий танк</b> (10) — повільний, дуже міцний, стріляє на 3, башта повертається окремо від корпусу.</p>
@@ -477,7 +530,7 @@ const FortressBoard: React.FC<{
             <p>• Обведіть кільцем чужі точки, будівлі, бійців чи місто — усе всередині ваше.</p>
             <p>• Поле рухається пальцем, два пальці — збільшити / зменшити. Кнопки праворуч: ближче, далі, усе поле, до мого міста.</p>
             <p>• <b>Земля дає очки</b>: щоходу +1 очко за кожні {LAND_PER_POINT} клітинок ваших замкнених міст. Чим більше місто — тим швидше ростуть очки.</p>
-            <p>• Перемога — <b>{WIN_SCORE} очок</b> або найбільше очок після {MAX_ROUNDS} раундів. Якщо очок порівну — перемагає той, у кого більше землі.</p>
+            <p>• Перемога — <b>{s.winScore} очок</b> або найбільше очок, коли вийде час{live ? '' : ` (${s.maxRounds} раундів)`}. Якщо очок порівну — перемагає той, у кого більше землі.{live ? ' У живій грі гравець без жодного міста й будівлі вибуває; хто лишився останнім — переміг.' : ''}</p>
           </div>
         </div>
       )}

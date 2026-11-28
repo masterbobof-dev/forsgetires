@@ -45,11 +45,13 @@ const inkSplash = (at: P, color: string): Particle[] => Array.from({ length: 6 }
 });
 
 /** the events of one or more actions → effects that play one after another */
-export const buildFx = (events: FxEvent[], pos: (i: number) => P, colors: string[], start: number): Fx[] => {
+export const buildFx = (events: FxEvent[], pos: (i: number) => P, colors: string[], start: number, live?: { moveMs: number }): Fx[] => {
   const out: Fx[] = [];
   let t = start;
   let hitAt = start; // when the last shell lands (the hit, the explosion and the points come then)
   for (const e of events) {
+    // the live game: everything of a round happens at the same time, nothing waits for its turn
+    if (live) t = start + (e.k === 'shot' ? Math.random() * 250 : 0);
     switch (e.k) {
       case 'dot': {
         const at = pos(e.i);
@@ -94,7 +96,8 @@ export const buildFx = (events: FxEvent[], pos: (i: number) => P, colors: string
       }
       case 'move': {
         const pts = e.path.map(pos);
-        const dur = Math.max(1, pts.length - 1) * (e.unit === 'heavy' ? 240 : e.unit === 'tank' ? 190 : 140);
+        // in the live game a drive takes the whole round, so the units never stand and jump: they keep rolling
+        const dur = live ? live.moveMs : Math.max(1, pts.length - 1) * (e.unit === 'heavy' ? 240 : e.unit === 'tank' ? 190 : 140);
         out.push({ k: 'move', t0: t, t1: t + dur, u: e.u, pts, unit: e.unit });
         t += dur;
         break;

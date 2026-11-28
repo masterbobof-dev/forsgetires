@@ -67,11 +67,14 @@ export interface FState {
   buildings: Building[];
   units: Unit[];
   turn: number; actions: number; round: number;
+  /** the live game (real time against computers): income, building, healing and land points come every `pace` rounds */
+  pace: number; winScore: number; maxRounds: number; apt: number; // apt: actions per turn
   winner: number;     // 0 playing, 1..4 the winner, 99 a draw
   nextId: number;
   last: number[];     // points touched by the last action (highlight)
   log: string;        // what happened last (for the screen)
   events: FxEvent[];  // what happened during the last action (for the animation)
+  freshGroups?: FxEvent[][]; // the same, action by action (the live game plays them at the same time)
   fresh?: FxEvent[];  // makeReplayer: what happened in the actions that just came
 }
 
@@ -95,6 +98,7 @@ export const ROCK = 1, FOREST = 2, GOLD = 3;
 /** points for destroying or capturing a unit */
 export const KILL: Record<UnitKind, number> = { soldier: 2, tank: 4, heavy: 6, worker: 1 };
 export const WIN_SCORE = 30, MAX_ROUNDS = 40, ACTIONS = 2;
+export const LIVE_WIN = 250, LIVE_ROUNDS = 460;
 const TOWER_RANGE = 3;
 
 /** a bigger board for more players */
@@ -138,14 +142,20 @@ export const makeGround = (w: number, h: number, n: number): Uint8Array => {
 };
 const groundCache = new Map<string, Uint8Array>();
 
-export const newFortress = (n = 2, size?: [number, number]): FState => {
+/** the live game: a round of the world every LIVE_TICK ms; computers plan their economy every BOT_EVERY rounds */
+export const LIVE_TICK = 1300;
+/** how often a computer plans its economy, in rounds, by level (its army always moves) */
+export const BOT_LEVELS = { easy: 6, normal: 4, hard: 2 } as const;
+export type BotLevel = keyof typeof BOT_LEVELS;
+export const newFortress = (n = 2, size?: [number, number], live = false): FState => {
   const [w, h] = size || boardSize(n);
   const key = `${w}x${h}x${n}`;
   if (!groundCache.has(key)) groundCache.set(key, makeGround(w, h, n));
   return {
     n, w, h, dot: new Int8Array(w * h), ground: groundCache.get(key)!, terr: new Int8Array(w * h), inside: new Int8Array(w * h),
     gold: Array(n + 1).fill(3), score: Array(n + 1).fill(0), buildings: [], units: [],
-    turn: 1, actions: ACTIONS, round: 1, winner: 0, nextId: 1, last: [], log: '', events: [],
+    pace: live ? 3 : 1, winScore: live ? LIVE_WIN : WIN_SCORE, maxRounds: live ? LIVE_ROUNDS : MAX_ROUNDS, apt: live ? 3 : ACTIONS,
+    turn: 1, actions: live ? 3 : ACTIONS, round: 1, winner: 0, nextId: 1, last: [], log: '', events: [],
   };
 };
 
@@ -190,12 +200,15 @@ export const n8 = (s: FState, i: number) => {
 
 /** points the outside reaches (moving up / down / left / right) without crossing p's dots */
 const outside = (s: FState, p: number) => {
-  const n = s.w * s.h, wall = (i: number) => s.dot[i] === p;
-  const free = new Uint8Array(n); const stack: number[] = [];
-  const push = (i: number) => { if (!free[i] && !wall(i)) { free[i] = 1; stack.push(i); } };
-  for (let x = 0; x < s.w; x++) { push(x); push((s.h - 1) * s.w + x); }
-  for (let y = 0; y < s.h; y++) { push(y * s.w); push(y * s.w + s.w - 1); }
-  while (stack.length) for (const j of n4(s, stack.pop()!)) push(j);
+  const { w, h, dot } = s; const n = w * h;
+  const free = new Uint8Array(n); const stack = new Int32Array(n); let top = 0;
+  const push = (i: number) => { if (!free[i] && dot[i] !== p) { free[i] = 1; stack[top++] = i; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (top) {
+    const c = stack[--top]; const x = c % w;
+    if (x > 0) push(c - 1); if (x < w - 1) push(c + 1); if (c >= w) push(c - w); if (c < n - w) push(c + w);
+  }
   return free;
 };
 /** p's rings: the pockets the outside can't reach */
@@ -403,7 +416,8 @@ const settleCities = (s: FState, p: number) => {
     const region = [i]; seen[i] = 1; const q = [i];
     while (q.length) for (const j of n4(s, q.pop()!)) if (!seen[j] && s.terr[j] === p) { seen[j] = 1; region.push(j); q.push(j); }
     if (region.every(c => s.inside[c] === p)) continue; // closed: nothing to do
-    const near = (c: number) => region.some(r => dist(s, r, c) <= 2);
+    const siege = s.pace > 1 ? 4 : 2; // the live game: tanks that shoot from afar besiege the city too
+    const near = (c: number) => region.some(r => dist(s, r, c) <= siege);
     let attack = 0, defence = 1;
     for (const u of s.units) if (near(u.i)) { if (u.p === p) defence += POWER[u.k]; else attack += POWER[u.k]; }
     for (const b of s.buildings) if (b.p === p && ready(b) && region.includes(b.i)) defence += b.k === 'citadel' ? 4 : b.k === 'tower' ? 2 : 0;
@@ -434,7 +448,7 @@ const settleCities = (s: FState, p: number) => {
 
 const checkWin = (s: FState) => {
   const best = Math.max(...players(s).map(p => s.score[p]));
-  if (best >= WIN_SCORE) s.winner = players(s).find(p => s.score[p] === best)!;
+  if (best >= s.winScore) s.winner = players(s).find(p => s.score[p] === best)!;
 };
 
 /** what a unit shoots at first: units, then buildings, then wall points */
@@ -455,11 +469,105 @@ export const march = (s: FState, u: Unit, goal: number): Action | null => {
   if (t != null && (unitAt(s, t) || dist(s, u.i, goal) <= RANGE[u.k] + 1)) return { t: 'attack', u: u.id, i: t };
   const r = reach(s, u);
   if (r.length && u.i !== goal) {
-    const to = r.reduce((a, b) => (dist(s, b, goal) < dist(s, a, goal) || (dist(s, b, goal) === dist(s, a, goal) && pathTo(s, u, b).length < pathTo(s, u, a).length) ? b : a));
-    if (dist(s, to, goal) < dist(s, u.i, goal)) return { t: 'move', u: u.id, i: to };
+    // the real way round rocks, forest and walls (other units do not count: they move away)
+    const dm = wayMap(s, u, goal);
+    const d = (i: number) => (dm[i] >= 0 ? dm[i] : 1000 + dist(s, i, goal));
+    const to = r.reduce((a, b) => (d(b) < d(a) ? b : a));
+    if (d(to) < d(u.i)) return { t: 'move', u: u.id, i: to };
   }
   if (t != null) return { t: 'attack', u: u.id, i: t };
   return null;
+};
+/** steps from every point to the goal for this unit (-1: no way) */
+const wayMap = (s: FState, u: Unit, goal: number): Int16Array => {
+  const dm = new Int16Array(s.w * s.h).fill(-1); const blocked = new Uint8Array(s.w * s.h);
+  for (const b of s.buildings) blocked[b.i] = 1;
+  dm[goal] = 0; const q = [goal];
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h];
+    for (const j of n4(s, c)) {
+      if (dm[j] >= 0 || blocked[j] || !passable(s, u.k, j) || (s.dot[j] && s.dot[j] !== u.p)) continue;
+      dm[j] = dm[c] + 1; q.push(j);
+    }
+  }
+  return dm;
+};
+
+/**
+ * What a unit of p does by itself (the live game, and the computers' armies): returns the next action or null.
+ * Workers go to a building site, a mine that needs hands, or the forest near home. Fighters follow their order
+ * (a point to march to), else shoot what is in range, run at an enemy who came close, and in the 'attack' stance
+ * march on the nearest enemy.
+ */
+export const autoStep = (s: FState, p: number, orders: Record<number, number> = {}, stance: 'guard' | 'attack' = 'guard', skip?: Set<number>): Action | null => {
+  const hm = home(s, p); const homeI = hm[1] * s.w + hm[0];
+  const mine = s.units.filter(x => x.p === p && !x.acted && !skip?.has(x.id));
+  for (const u of mine) {
+    const order = orders[u.id];
+    if (u.k === 'worker') {
+      let job = order;
+      if (job == null) {
+        const others = s.units.filter(x => x.p === p && x.k === 'worker' && x !== u);
+        const hands = (i: number) => others.filter(o => dist(s, o.i, i) <= 1).length;
+        const jobs: number[] = [];
+        for (const b of s.buildings) if (b.p === p && ((b.left && hands(b.i) < 1) || (b.k === 'mine' && ready(b) && hands(b.i) < 2))) jobs.push(b.i);
+        if (!jobs.length) for (let i = 0; i < s.ground.length; i++) if (s.ground[i] === FOREST && dist(s, i, homeI) <= 9) jobs.push(i);
+        if (!jobs.length) { skip?.add(u.id); continue; }
+        job = jobs.reduce((a, b) => (dist(s, u.i, b) < dist(s, u.i, a) ? b : a));
+      }
+      if (dist(s, u.i, job) <= 1) { skip?.add(u.id); continue; } // at work
+      const a = march(s, u, job); if (a) return a;
+      skip?.add(u.id); continue;
+    }
+    if (order != null) { const a = march(s, u, order); if (a) return a; skip?.add(u.id); continue; }
+    const t = bestTarget(s, u);
+    if (t != null) return { t: 'attack', u: u.id, i: t };
+    let near = -1, nd = 5;
+    for (const e of s.units) if (e.p !== p) { const d = dist(s, u.i, e.i); if (d < nd) { nd = d; near = e.i; } }
+    if (near >= 0) { const a = march(s, u, near); if (a) return a; skip?.add(u.id); continue; }
+    if (stance === 'attack') {
+      const goals: number[] = [];
+      for (const b of s.buildings) if (b.p !== p) goals.push(b.i);
+      for (const e of s.units) if (e.p !== p) goals.push(e.i);
+      for (let i = 0; i < s.dot.length; i++) if (s.dot[i] && s.dot[i] !== p && n8(s, i).some(j => s.terr[j] === s.dot[i])) goals.push(i);
+      if (!goals.length) for (let i = 0; i < s.dot.length; i++) if (s.dot[i] && s.dot[i] !== p) goals.push(i);
+      if (!goals.length) { skip?.add(u.id); continue; }
+      const a = march(s, u, goals.reduce((x, y) => (dist(s, u.i, y) < dist(s, u.i, x) ? y : x))); if (a) return a;
+    }
+    skip?.add(u.id);
+  }
+  return null;
+};
+
+/**
+ * One round of the live game, computed ahead: what the player's units do by themselves, every computer player,
+ * then the player's commands that waited (they are taken out of `queued`). Returns the actions to add to the game (the state itself is not changed).
+ * me = 0: everybody is a computer (tests).
+ */
+export const liveTick = (s0: FState, me: number, orders: Record<number, number> = {}, stance: 'guard' | 'attack' = 'guard', queued: Action[] = [], level: BotLevel = 'normal'): Action[] => {
+  const c = clone(s0); const out: Action[] = [];
+  if (c.winner) return out;
+  const push = (a: Action, p: number) => { const x = { ...a, p }; if (apply(c, x)) { out.push(x); return true; } return false; };
+  if (me && c.turn === me) {
+    const skip = new Set<number>();
+    for (let k = 0; k < 80; k++) { const a = autoStep(c, me, orders, stance, skip); if (!a) break; if (!push(a, me)) skip.add((a as { u: number }).u); }
+    push({ t: 'end' }, me);
+  }
+  for (let turns = 0; turns < c.n && !c.winner && c.turn !== me; turns++) {
+    const p = c.turn; const armyOnly = (c.round + p) % BOT_LEVELS[level] !== 0;
+    const idle = new Set<number>();
+    // a computer attacks when it has gathered a squad; before that its fighters guard the city
+    const fighters = c.units.filter(u => u.p === p && u.k !== 'worker').length;
+    const stance = fighters >= (level === 'hard' ? 3 : 4) || c.round > 150 ? 'attack' : 'guard';
+    for (let k = 0; k < 80; k++) { const a = autoStep(c, p, {}, stance, idle); if (!a) break; if (!push(a, p)) idle.add((a as { u: number }).u); }
+    if (!armyOnly) for (let k = 0; k < 8 && c.actions > (level === 'hard' ? 0 : 1); k++) { const a = botAction(c, false, true); if (a.t === 'end' || !push(a, p)) break; }
+    if (c.turn === p) push({ t: 'end' }, p);
+    if (!me && c.turn === 1) break;
+  }
+  // the player's commands that waited: done at the start of his new round, as many as he has actions
+  // (the rest keep waiting in `queued`; a command that is not possible any more is dropped)
+  if (me && c.turn === me && !c.winner) while (queued.length && c.actions > 0) push(queued.shift()!, me);
+  return out;
 };
 
 const endTurn = (s: FState) => {
@@ -482,17 +590,25 @@ const endTurn = (s: FState) => {
   enclose(s, p);
   checkWin(s);
   const next = (p % s.n) + 1;
-  s.turn = next; s.actions = ACTIONS;
+  s.turn = next; s.actions = s.apt;
   if (next === 1) {
     s.round++;
-    if (s.round > MAX_ROUNDS && !s.winner) {
+    if (s.round > s.maxRounds && !s.winner) {
       // the most points wins; equal points — the bigger land; still equal — a draw
       const key = (q: number) => s.score[q] * 1000 + landOf(s, q);
       const best = Math.max(...players(s).map(key));
       const top = players(s).filter(q => key(q) === best);
       s.winner = top.length > 1 ? 99 : top[0];
     }
+    // the live game: a player whose cities and buildings are all gone is out; the last one standing wins
+    if (s.pace > 1 && s.round > 90 && !s.winner) {
+      const alive = players(s).filter(q => landOf(s, q) > 0 || s.buildings.some(b => b.p === q));
+      if (alive.length === 1) s.winner = alive[0];
+      else if (!alive.length) s.winner = 99;
+    }
   }
+  for (const u of s.units) if (u.p === next) u.acted = false;
+  if (s.round % s.pace) return; // the live game: the economy (and the fate of broken cities) beats every `pace` rounds
   settleCities(s, next);
   // workers (as the peasants of real-time strategies): next to a building site they build twice as fast,
   // next to a working mine they dig +1 gold, next to the forest they chop wood (+1 gold); each worker does one job
@@ -518,7 +634,6 @@ const endTurn = (s: FState) => {
   // land is worth points too: +1 for every full LAND_PER_POINT cells of closed city, every turn
   const land = landOf(s, next);
   if (land >= LAND_PER_POINT && !s.winner) { s.score[next] += Math.floor(land / LAND_PER_POINT); checkWin(s); }
-  for (const u of s.units) if (u.p === next) u.acted = false;
   // wounded soldiers and tanks inside their own closed city or next to their hospital get +1 health a turn
   const hospitals = s.buildings.filter(b => b.p === next && b.k === 'hospital' && ready(b));
   for (const u of s.units) if (u.p === next && u.hp < HP[u.k] && (s.inside[u.i] === next || hospitals.some(h => dist(s, h.i, u.i) <= 2))) { u.hp++; s.events.push({ k: 'heal', i: u.i, p: next }); }
@@ -540,7 +655,7 @@ export const apply = (s: FState, a: Action): boolean => {
       s.dot[a.i] = p; s.last = [a.i]; s.events.push({ k: 'dot', i: a.i, p }); break;
     case 'build':
       if (!canBuild(s, p, a.k, a.i)) return false;
-      s.gold[p] -= COST[a.k]; s.buildings.push({ id: s.nextId++, k: a.k, p, i: a.i, hp: HP[a.k], left: BUILD_TURNS[a.k] }); s.last = [a.i]; s.events.push({ k: 'build', i: a.i, p }); break;
+      s.gold[p] -= COST[a.k]; s.buildings.push({ id: s.nextId++, k: a.k, p, i: a.i, hp: HP[a.k] * (s.pace > 1 ? 2 : 1), left: BUILD_TURNS[a.k] }); s.last = [a.i]; s.events.push({ k: 'build', i: a.i, p }); break;
     case 'hire':
       if (s.gold[p] < COST[a.k] || !hireSpots(s, p, a.k).includes(a.i)) return false;
       s.gold[p] -= COST[a.k]; s.units.push({ id: s.nextId++, k: a.k, p, i: a.i, hp: HP[a.k], acted: true }); s.last = [a.i]; s.events.push({ k: 'hire', i: a.i, p, unit: a.k }); break;
@@ -558,14 +673,15 @@ export const apply = (s: FState, a: Action): boolean => {
     default: return false;
   }
   if (!unitOrder) s.actions--;
-  enclose(s, p);
+  // rings can change only when a point appears or disappears (a drive or a hit on a unit changes nothing)
+  if (a.t !== 'move' && !(a.t === 'attack' && !s.events.some(e => e.k === 'wall'))) enclose(s, p);
   checkWin(s);
   // the turn passes only with an explicit {t:'end'} (the screen sends it by itself after the last action)
   return true;
 };
 
-export const replay = (actions: Action[], n = 2, size?: [number, number]): FState => {
-  const s = newFortress(n, size);
+export const replay = (actions: Action[], n = 2, size?: [number, number], live = false): FState => {
+  const s = newFortress(n, size, live);
   for (const a of actions) apply(s, a);
   return s;
 };
@@ -573,14 +689,15 @@ export const replay = (actions: Action[], n = 2, size?: [number, number]): FStat
 /** replay with memory: when the list only grew, only the new actions are played (keeps long 4-player games fast) */
 export const makeReplayer = () => {
   let memo: { key: string; len: number; lastJson: string; st: FState } | null = null;
-  return (actions: Action[], n: number, size: [number, number]): FState => {
-    const key = `${n}:${size.join('x')}`;
+  return (actions: Action[], n: number, size: [number, number], live = false): FState => {
+    const key = `${n}:${size.join('x')}:${live}`;
     let st: FState; let from = 0;
     if (memo && memo.key === key && actions.length >= memo.len && (memo.len === 0 || JSON.stringify(actions[memo.len - 1]) === memo.lastJson)) {
       st = clone(memo.st); from = memo.len;
-    } else st = newFortress(n, size);
-    const fresh: FxEvent[] = [];
-    for (let k = from; k < actions.length; k++) { apply(st, actions[k]); fresh.push(...st.events); }
+    } else st = newFortress(n, size, live);
+    const fresh: FxEvent[] = []; const groups: FxEvent[][] = [];
+    for (let k = from; k < actions.length; k++) { apply(st, actions[k]); fresh.push(...st.events); if (st.events.length) groups.push(st.events); }
+    st.freshGroups = from > 0 ? groups : [];
     memo = { key, len: actions.length, lastJson: actions.length ? JSON.stringify(actions[actions.length - 1]) : '', st };
     // only the actions that just came are animated (a whole replay on opening shows the board still)
     st.fresh = from > 0 ? fresh : [];
@@ -601,7 +718,7 @@ export const home = (s: FState, p: number): [number, number] => {
 };
 
 /** the best next action for the player whose turn it is (one action at a time) */
-export const botAction = (s: FState): Action => {
+export const botAction = (s: FState, armyOnly = false, noArmy = false): Action => {
   const p = s.turn;
   const tryA = (a: Action) => { const c = clone(s); return apply(c, a) ? c : null; };
   // what an action brings: points, plus taken land (it brings points every turn later)
@@ -612,46 +729,25 @@ export const botAction = (s: FState): Action => {
 
   const free: number[] = [];
   for (let i = 0; i < s.dot.length; i++) if (canDot(s, p, i)) free.push(i);
-  const nearDots = free.filter(i => n8(s, i).some(j => s.dot[j]) || s.units.some(u => dist(s, u.i, i) <= 1));
+  // (points inside the own city are never needed: they only eat the land)
+  const nearDots = free.filter(i => s.terr[i] !== p && (n8(s, i).some(j => s.dot[j]) || s.units.some(u => dist(s, u.i, i) <= 1)));
 
-  // 0. the army: every unit marches on the nearest enemy building or city wall, shooting on the way
-  const unitStep = (): Action | null => {
-    // workers: to a building site, a mine that needs hands, else to the forest nearest home
-    for (const u of s.units.filter(x => x.p === p && !x.acted && x.k === 'worker')) {
-      const jobs: number[] = [];
-      for (const b of s.buildings) if (b.p === p && (b.left || b.k === 'mine')) jobs.push(b.i);
-      if (!jobs.length) for (let i = 0; i < s.ground.length; i++) if (s.ground[i] === FOREST && dist(s, i, home(s, p)[1] * s.w + home(s, p)[0]) <= 9) jobs.push(i);
-      if (!jobs.length) continue;
-      const job = jobs.reduce((a, b) => (dist(s, u.i, b) < dist(s, u.i, a) ? b : a));
-      if (dist(s, u.i, job) <= 1) continue; // at work
-      const r = reach(s, u); if (!r.length) continue;
-      const to = r.reduce((a, b) => (dist(s, b, job) < dist(s, a, job) ? b : a));
-      if (dist(s, to, job) < dist(s, u.i, job)) return { t: 'move', u: u.id, i: to };
-    }
-    for (const u of s.units.filter(x => x.p === p && !x.acted && x.k !== 'worker')) {
-      const goals: number[] = [];
-      for (const b of s.buildings) if (b.p !== p) goals.push(b.i);
-      for (const e of s.units) if (e.p !== p) goals.push(e.i);
-      for (let i = 0; i < s.dot.length; i++) if (isEnemy(s.dot[i]) && n8(s, i).some(j => s.terr[j] === s.dot[i])) goals.push(i);
-      if (!goals.length) for (let i = 0; i < s.dot.length; i++) if (isEnemy(s.dot[i])) goals.push(i);
-      const goal = goals.length ? goals.reduce((a, b) => (dist(s, u.i, b) < dist(s, u.i, a) ? b : a)) : u.i;
-      const a = march(s, u, goal);
-      if (a) return a;
-    }
-    return null;
-  };
-  if (s.actions <= 0) return unitStep() || { t: 'end' };
+  // 0. the army marches on the nearest enemy, workers go to work (the same rules as the player's units in the live game)
+  const unitStep = (): Action | null => (noArmy ? null : autoStep(s, p, {}, 'attack'));
+  if (s.actions <= 0 || armyOnly) return unitStep() || { t: 'end' };
 
   // 1. a dot that captures right now
   let bestA: Action | null = null, bestV = 0;
-  for (const i of nearDots) { const v = gain(tryA({ t: 'dot', i })); if (v > bestV) { bestV = v; bestA = { t: 'dot', i }; } }
+  // a point can close a ring only if it joins at least two points of the same player
+  const joins = (i: number, q: number) => { let k = 0; for (const j of n8(s, i)) if (s.dot[j] === q && ++k >= 2) return true; return false; };
+  for (const i of nearDots) { if (!joins(i, p)) continue; const v = gain(tryA({ t: 'dot', i })); if (v > bestV) { bestV = v; bestA = { t: 'dot', i }; } }
   if (bestA && bestV >= 1) return bestA;
 
   // 1b. two dots this turn that close a ring around someone else's dots, units or city
   if (s.actions >= 2) {
     const enemyNear = (i: number) => n8(s, i).filter(j => isEnemy(s.dot[j]) || isEnemy(s.terr[j]) || (unitAt(s, j)?.p ?? p) !== p).length;
     const cand = nearDots.filter(i => enemyNear(i) > 0 || n8(s, i).some(j => n8(s, j).some(k => isEnemy(s.dot[k]))))
-      .sort((a, b) => enemyNear(b) - enemyNear(a)).slice(0, 22);
+      .sort((a, b) => enemyNear(b) - enemyNear(a)).slice(0, s.pace > 1 ? 6 : 22);
     let pair: Action | null = null, pairV = 0;
     for (const a of cand) {
       const c1 = tryA({ t: 'dot', i: a }); if (!c1) continue;
@@ -674,6 +770,7 @@ export const botAction = (s: FState): Action => {
   // 3. danger: another player could capture with his next dot — put ours there first
   let threatI = -1, threatV = 0;
   for (const q of others(s, p)) for (const i of nearDots) {
+    if (!joins(i, q)) continue;
     const c = clone(s); c.turn = q; c.actions = 1;
     if (apply(c, { t: 'dot', i })) { const v = c.score[q] - s.score[q]; if (v > threatV) { threatV = v; threatI = i; } }
   }
@@ -704,7 +801,7 @@ export const botAction = (s: FState): Action => {
   const ws = hireSpots(s, p, 'worker');
   if (ws.length && myWorkers < 1 + mine('mine') && s.gold[p] >= COST.worker + 2) return { t: 'hire', k: 'worker', i: ws[0] };
   // an army that grows with the game: heavy and light tanks from the factory, soldiers from the barracks
-  if (myUnits < 4 + Math.floor(s.round / 4)) {
+  if (myUnits < Math.min(16, 4 + Math.floor(s.round / (4 * s.pace)))) {
     const enemyDot = s.dot.findIndex(d => isEnemy(d));
     const forward = (hs: number[]) => (enemyDot < 0 ? hs[0] : hs.reduce((a, b) => (dist(s, b, enemyDot) < dist(s, a, enemyDot) ? b : a)));
     const ts = hireSpots(s, p, 'tank'), ss = hireSpots(s, p, 'soldier');
@@ -720,7 +817,8 @@ export const botAction = (s: FState): Action => {
 
   // 5. build or grow a city: a diamond ring around the home point
   const [cx, cy] = home(s, p);
-  for (const r of [2, 3, 4, 5, 6]) {
+  // (every second ring: the land between two rings is the city; rings side by side would leave no land at all)
+  for (const r of [2, 4, 6]) {
     const ring: number[] = [];
     for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
       if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
@@ -735,10 +833,13 @@ export const botAction = (s: FState): Action => {
   }
 
   // 6. otherwise: a dot close to other players' dots (to start surrounding them)
-  if (nearDots.length) {
+  // (in the live game only a few loose points at a time: towers shoot them, there is no sense in feeding them)
+  let loose = 0;
+  if (s.pace > 1) for (let i = 0; i < s.dot.length; i++) if (s.dot[i] === p && !n8(s, i).some(j => s.terr[j] === p)) loose++;
+  if (nearDots.length && loose < 5) {
     const v = (i: number) => n8(s, i).filter(j => isEnemy(s.dot[j])).length * 3 + n8(s, i).filter(j => s.dot[j] === p).length * 2 + Math.random();
     return { t: 'dot', i: nearDots.reduce((a, b) => (v(b) > v(a) ? b : a)) };
   }
-  if (free.length) return { t: 'dot', i: free[Math.floor(Math.random() * free.length)] };
+  if (s.pace === 1 && free.length) return { t: 'dot', i: free[Math.floor(Math.random() * free.length)] };
   return { t: 'end' };
 };

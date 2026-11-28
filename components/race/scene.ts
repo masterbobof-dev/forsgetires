@@ -89,14 +89,22 @@ const makeCar = (color: string, name?: string): CarModel => {
   }
   let label: THREE.Sprite | undefined;
   if (name) {
-    const tx = canvasTexture(256, 64, g => {
-      g.font = 'bold 40px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      const w = Math.min(250, g.measureText(name).width + 30);
-      g.fillStyle = 'rgba(0,0,0,0.55)'; g.beginPath(); g.roundRect(128 - w / 2, 6, w, 52, 26); g.fill();
-      g.fillStyle = color; g.fillText(name, 128, 34);
+    // a name tag in the colour of the kart, with a little arrow down to it
+    const tx = canvasTexture(512, 160, g => {
+      g.font = '900 72px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let text = name;
+      while (g.measureText(text).width > 420 && text.length > 1) text = text.slice(0, -1);
+      if (text !== name) text += '…';
+      const w = g.measureText(text).width + 60;
+      g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.roundRect(256 - w / 2 + 4, 14, w, 100, 50); g.fill();
+      g.fillStyle = color; g.beginPath(); g.roundRect(256 - w / 2, 8, w, 100, 50); g.fill();
+      g.beginPath(); g.moveTo(236, 104); g.lineTo(276, 104); g.lineTo(256, 140); g.closePath(); g.fill();
+      g.lineWidth = 6; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.roundRect(256 - w / 2, 8, w, 100, 50); g.stroke();
+      g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,0.45)'; g.strokeText(text, 256, 60);
+      g.fillStyle = '#ffffff'; g.fillText(text, 256, 60);
     });
-    label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false }));
-    label.scale.set(3.6, 0.9, 1); label.position.set(0, 4.3, 0); label.renderOrder = 10;
+    label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false, transparent: true }));
+    label.scale.set(4, 1.25, 1); label.position.set(0, 4.6, 0); label.renderOrder = 10;
     group.add(label);
   }
   return { group, body, wheels, front, flame, label };
@@ -363,7 +371,7 @@ export const createWorld = (canvas: HTMLCanvasElement, t: Track) => {
 
   // --- the camera behind my car ---
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
-  let camReady = false;
+  let camReady = false, camYaw = 0;
   const resize = () => {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
     renderer.setSize(w, h, false);
@@ -399,6 +407,13 @@ export const createWorld = (canvas: HTMLCanvasElement, t: Track) => {
       m.group.rotation.y = -c.h;
       m.body.rotation.x = c.steerShown * 0.07;                       // leans in turns
       m.body.rotation.z = c.air ? Math.max(-0.3, Math.min(0.3, c.vy * 0.03)) : 0;
+      m.body.position.y = -(c.bounce || 0) * 0.35 * Math.cos(clock * 30) * (c.bounce || 0); // springs after a landing
+      if (m.label) { // the name stays readable near and far
+        const d = camera.position.distanceTo(m.group.position);
+        const k = c === me ? 0.6 : Math.max(0.8, Math.min(3.2, d / 16)); // mine: small and low, so it does not hide the road
+        m.label.scale.set(4 * k, 1.25 * k, 1);
+        m.label.position.y = 4.2 + k * 0.6;
+      }
       m.wheels.forEach(w => { w.rotation.z = -c.wheel; });
       m.front.forEach(f => { f.rotation.y = -c.steerShown * 0.45; });
       const boosting = c.boost > 0 || c.starBoost > 0;
@@ -426,7 +441,10 @@ export const createWorld = (canvas: HTMLCanvasElement, t: Track) => {
     }
     // camera
     if (me) {
-      const fx = Math.cos(me.h), fz = Math.sin(me.h);
+      // the camera turns after the kart smoothly (no jerks when it steers or slides)
+      if (!camReady) camYaw = me.h;
+      camYaw += (((me.h - camYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * (1 - Math.exp(-dt * 3.5));
+      const fx = Math.cos(camYaw), fz = Math.sin(camYaw);
       const back = 11 + Math.min(4, me.speed * 0.08);
       const want = new THREE.Vector3(me.x - fx * back, me.y + 5.5, me.z - fz * back);
       const look = new THREE.Vector3(me.x + fx * 7, me.y + 1.5, me.z + fz * 7);

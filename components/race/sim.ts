@@ -5,16 +5,22 @@ import { type Track, N, HALF_W, FENCE, LAPS, wrap, locate, pointAt, at, BOOSTS, 
  * when nobody steers, it cannot turn over, and if it falls off the road it is put back a second later.
  */
 
+/** how many laps this race has (chosen in the garage) */
+export const RACE = { laps: LAPS };
+
 export const MAX = 31;          // top speed on the road
 const GRASS = 16;               // top speed on the grass
 const ACC = 15;
 const GRAVITY = 30;
-const STEER = 2.3;              // rad/s at full steering
+const STEER = 1.75;             // rad/s at full steering (a little less at top speed)
 const ASSIST = 0.9;             // how strongly the car follows the road by itself
 
 export type Car = {
   id: string;
   x: number; y: number; z: number; h: number;  // position and heading (0 = along +x)
+  mv: number;                                  // where the car really moves (lags the heading a little: a soft slide in turns)
+  wheelIn: number;                             // the steering wheel: turns smoothly to where the finger asks
+  bounce: number;                              // springs after a landing (for drawing)
   vy: number; speed: number;
   i: number; lat: number; lap: number;         // piece of the road, distance from the middle, lap (−1 before the start line)
   air: boolean;
@@ -26,7 +32,7 @@ export type Car = {
   finished: number;                            // race time of the finish, 0 = still driving
   wheel: number;                               // turn of the wheels (for drawing)
   steerShown: number;                          // how much it is turning (for drawing: the body leans)
-  /** events of the last step (sounds and effects) */
+  /** events since the game last read them (sounds and effects); the game empties it */
   ev: { star?: boolean; boost?: boolean; jump?: boolean; land?: boolean; fall?: boolean; lap?: boolean; finish?: boolean; bump?: boolean };
 };
 
@@ -50,7 +56,7 @@ export const gridCar = (t: Track, id: string, slot: number): Car => {
   const i = wrap(-10 - Math.floor(slot / 2) * 12);
   const lat = slot % 2 ? 4 : -4;
   const [x, y, z] = pointAt(t, i, lat);
-  return { id, x, y, z, h: roadHeading(t, i), vy: 0, speed: 0, i, lat, lap: -1, air: false, boost: 0, starBoost: 0, stars: 0, respawn: 0, blink: 0, finished: 0, wheel: 0, steerShown: 0, ev: {} };
+  return { id, x, y, z, h: roadHeading(t, i), mv: roadHeading(t, i), wheelIn: 0, bounce: 0, vy: 0, speed: 0, i, lat, lap: -1, air: false, boost: 0, starBoost: 0, stars: 0, respawn: 0, blink: 0, finished: 0, wheel: 0, steerShown: 0, ev: {} };
 };
 
 /** star k is taken by this car and comes back after a while (each player has his own stars) */
@@ -61,7 +67,7 @@ const putBack = (t: Track, c: Car) => {
   const i = wrap(c.i - 6);
   const lat = Math.max(-4, Math.min(4, c.lat * 0.3));
   const [x, y, z] = pointAt(t, i, lat);
-  c.x = x; c.y = y; c.z = z; c.h = roadHeading(t, i); c.i = i; c.lat = lat;
+  c.x = x; c.y = y; c.z = z; c.h = c.mv = roadHeading(t, i); c.i = i; c.lat = lat; c.wheelIn = 0;
   c.vy = 0; c.air = false; c.speed = 10; c.blink = 1.3; c.respawn = 0;
 };
 
@@ -70,11 +76,11 @@ const putBack = (t: Track, c: Car) => {
  * `bonus`: catch-up help for a car far behind (0…0.15). `time`: race time (for the finish).
  */
 export const stepCar = (t: Track, c: Car, steer: number, dt: number, bonus: number, stars: StarClock, time: number, go: boolean) => {
-  c.ev = {};
+  // events pile up until the game reads them (several steps can run in one frame on a slow phone)
   c.blink = Math.max(0, c.blink - dt);
   if (c.respawn > 0) { // falling off the bridge
     c.vy -= GRAVITY * dt; c.y += c.vy * dt;
-    c.x += Math.cos(c.h) * c.speed * dt; c.z += Math.sin(c.h) * c.speed * dt;
+    c.x += Math.cos(c.mv) * c.speed * dt; c.z += Math.sin(c.mv) * c.speed * dt;
     c.respawn -= dt;
     if (c.respawn <= 0) putBack(t, c);
     return;
@@ -94,22 +100,37 @@ export const stepCar = (t: Track, c: Car, steer: number, dt: number, bonus: numb
   const ahead = roadHeading(t, c.i + 14);
   const want = ahead - Math.max(-0.55, Math.min(0.55, c.lat * 0.06));
   const assist = Math.max(-1, Math.min(1, angDiff(want, c.h) * 1.6));
-  const turn = steer !== 0 ? steer + assist * 0.25 : assist * ASSIST;
-  const grip = Math.min(1, c.speed / 9) * (c.air ? 0.35 : 1);
-  c.h += Math.max(-1.2, Math.min(1.2, turn)) * STEER * grip * dt;
-  // the car can never turn round and drive back (a child holding the button for long)
+  // the wheel follows the finger smoothly (a tap is a gentle turn, holding is a full one), and comes back by itself
+  const rate = steer === 0 ? 5 : Math.sign(steer) !== Math.sign(c.wheelIn) && c.wheelIn !== 0 ? 6 : 3.2;
+  c.wheelIn += Math.max(-rate * dt, Math.min(rate * dt, steer - c.wheelIn));
+  const hands = Math.abs(c.wheelIn);
+  const turn = c.wheelIn + assist * (hands > 0.05 ? 0.25 : ASSIST) * (1 - hands * 0.7);
+  const fast = 1 - 0.3 * Math.min(1, c.speed / MAX);         // less sharp at high speed
+  const grip = Math.min(1, c.speed / 9) * (c.air ? 0.3 : 1);
+  c.h += Math.max(-1.2, Math.min(1.2, turn)) * STEER * fast * grip * dt;
+  // the car never turns round to drive back: past a point the road gently pulls it straight
   const road = roadHeading(t, c.i), dev = angDiff(c.h, road);
-  if (Math.abs(dev) > 1.05) c.h = road + Math.sign(dev) * 1.05;
-  c.steerShown += (Math.max(-1, Math.min(1, turn)) - c.steerShown) * Math.min(1, dt * 8);
+  if (Math.abs(dev) > 0.85) c.h -= Math.sign(dev) * Math.min(Math.abs(dev) - 0.85, 3 * dt);
+  if (Math.abs(dev) > 1.3) c.h = road + Math.sign(dev) * 1.3;
+  c.steerShown += (Math.max(-1, Math.min(1, turn)) - c.steerShown) * Math.min(1, dt * 6);
   c.wheel += c.speed * dt / 1.1;
+  // the body turns first, the car follows a moment later (a soft slide); on grass and in the air it slides more
+  const hold = c.air ? 0.8 : onRoad ? 9 : 4.5;
+  c.mv += angDiff(c.h, c.mv) * Math.min(1, hold * dt);
+  // up the hill slower, down the hill faster
+  if (!c.air && go && !c.finished) {
+    const slope = (t.y[wrap(c.i + 2)] - t.y[wrap(c.i - 2)]) / (4 * t.step);
+    c.speed = Math.max(0, c.speed - slope * GRAVITY * 0.35 * dt);
+  }
+  c.bounce *= Math.exp(-dt * 6);
 
-  c.x += Math.cos(c.h) * c.speed * dt; c.z += Math.sin(c.h) * c.speed * dt;
+  c.x += Math.cos(c.mv) * c.speed * dt; c.z += Math.sin(c.mv) * c.speed * dt;
   const before = c.i;
   const loc = locate(t, c.x, c.z, c.i);
   c.i = loc.i; c.lat = loc.lat;
   if (c.i < before - N / 2) { c.lap++; c.ev.lap = true; }
   else if (c.i > before + N / 2) c.lap--;
-  if (c.lap >= LAPS && !c.finished) { c.finished = time; c.ev.finish = true; }
+  if (c.lap >= RACE.laps && !c.finished) { c.finished = time; c.ev.finish = true; }
 
   // rails of the bridge and the fence of the field: the car slides along them (nobody falls off)
   const wall = isRaised(t, c.i) ? HALF_W - 0.9 : FENCE - 1.2;
@@ -117,9 +138,12 @@ export const stepCar = (t: Track, c: Car, steer: number, dt: number, bonus: numb
     const side = Math.sign(c.lat);
     const [wx, , wz] = pointAt(t, c.i, side * wall);
     c.x = wx; c.z = wz; c.lat = side * wall;
+    // slide along the rail: turned softly along the road, a little slower
     const road = roadHeading(t, c.i);
-    c.h += angDiff(road, c.h) * 0.5;
-    c.speed *= 0.97; c.ev.bump = true;
+    c.h += angDiff(road, c.h) * Math.min(1, dt * 5);
+    c.mv += angDiff(road, c.mv) * Math.min(1, dt * 12);
+    c.speed *= 1 - dt * 1.2;
+    c.ev.bump = true;
   }
   if (Math.abs(c.lat) > FENCE + 6) { c.ev.fall = true; putBack(t, c); return; } // just in case
   // up and down: ramps, hills, the bridge
@@ -127,7 +151,11 @@ export const stepCar = (t: Track, c: Car, steer: number, dt: number, bonus: numb
   const ground = off ? 0 : roadY(t, c.i, c.lat);
   if (c.air) {
     c.vy -= GRAVITY * dt; c.y += c.vy * dt;
-    if (c.y <= ground) { c.y = ground; c.vy = 0; c.air = false; c.ev.land = true; }
+    if (c.y <= ground) {
+      c.y = ground;
+      if (c.vy < -7) { c.vy = -c.vy * 0.22; c.bounce = Math.min(1, -c.vy * 0.15); } // a small hop on the springs
+      else { c.vy = 0; c.air = false; c.ev.land = true; c.bounce = Math.max(c.bounce, 0.5); }
+    }
   } else {
     // the end of the ramp throws the car up
     for (const f of RAMPS) {

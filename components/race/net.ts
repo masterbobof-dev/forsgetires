@@ -11,9 +11,12 @@ export type RosterItem = { id: string; name: string; color: number; bot: boolean
 /** a car in a message: id, x, z, y, heading, speed, piece, lap, finish time, steering, boost, in the air, blink, stars */
 export type Snap = [string, number, number, number, number, number, number, number, number, number, number, number, number, number];
 
+/** the start: who drives which kart, who drives the computers, how many laps; `rid` tells repeats apart */
+export type StartMsg = { roster: RosterItem[]; host: string; laps: number; rid: string };
+
 export type RoomHandlers = {
   members: (list: Member[]) => void;
-  start: (m: { roster: RosterItem[]; host: string }) => void;
+  start: (m: StartMsg) => void;
   state: (cars: Snap[]) => void;
   again: () => void;
   status: (ok: boolean) => void;
@@ -44,7 +47,7 @@ export const openRoom = (code: string, me: Member, on: RoomHandlers) => {
   const send = (event: string, payload: any) => ch.send({ type: 'broadcast', event, payload });
   return {
     update: (m: Member) => { current = m; ch.track(m); },
-    start: (roster: RosterItem[]) => send('start', { roster, host: me.id }),
+    start: (m: StartMsg) => send('start', m),
     state: (c: Snap[]) => send('st', { c }),
     again: () => send('again', {}),
     leave: () => { ch.untrack(); supabase.removeChannel(ch); },

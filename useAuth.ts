@@ -170,6 +170,7 @@ export const useAuth = ({ onLogin, onLogout }: UseAuthOptions = {}) => {
         if (error) {
           loginStartedRef.current = false;
           setPassword('');
+          setTouched(t => ({ ...t, password: false })); // an empty field after a wrong password is not a mistake of the person
           throw error;
         }
       }

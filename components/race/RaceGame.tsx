@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Share2, Copy, Users, Bot, Volume2, VolumeX, X, Loader2 } from 'lucide-react';
-import { buildTrack, N, LAPS, STARS } from './track';
-import { type Car, gridCar, stepCar, pushApart, catchUp, newStars, newBrain, botSteer, standings, prog, type BotBrain, type StarClock, MAX } from './sim';
+import { buildTrack, N } from './track';
+import { type Car, gridCar, stepCar, pushApart, catchUp, newStars, newBrain, botSteer, standings, prog, type BotBrain, type StarClock, MAX, RACE } from './sim';
 import { createWorld, CAR_COLORS, type World } from './scene';
-import { openRoom, newRoomCode, toSnap, type Member, type RosterItem, type Room, type Snap } from './net';
+import { openRoom, newRoomCode, toSnap, type Member, type RosterItem, type Room, type Snap, type StartMsg } from './net';
 import { unlockRaceSound, sfx, motorSound, stopRaceSound } from './raceSound';
 import { soundOn, setSoundOn } from '../game/sound';
 import { inTelegram, telegramApp } from '../game/telegram';
@@ -39,6 +39,12 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [members, setMembers] = useState<Member[]>([]);
   const [online, setOnline] = useState(false);
   const [addBots, setAddBots] = useState(true);
+  const [laps, setLaps] = useState(() => { try { return Number(localStorage.getItem('race_laps')) || 3; } catch { return 3; } });
+  /** the race now going on (repeats of the same start are ignored) */
+  const ridRef = useRef('');
+  /** when the last kart came over the internet (in the garage: «a race is on now») */
+  const lastStateRef = useRef(0);
+  const [busyRace, setBusyRace] = useState(false);
   const [roster, setRoster] = useState<RosterItem[] | null>(null);
   const [host, setHost] = useState('');
   const [hud, setHud] = useState<Hud>({ lap: 1, place: 1, stars: 0, count: '', dots: [] });
@@ -62,8 +68,13 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     const room = openRoom(code, me, {
       members: setMembers,
       status: setOnline,
-      start: m => { setHost(m.host); setRoster(m.roster); setPhase('race'); },
-      state: cars => remoteRef.current(cars),
+      start: m => {
+        if (m.rid === ridRef.current) return;
+        ridRef.current = m.rid;
+        if (!m.roster.some(r => r.id === me.id)) return; // came after the start: waits in the garage for the next race
+        setLaps(m.laps || 3); setHost(m.host); setRoster(m.roster); setPhase('race');
+      },
+      state: cars => { lastStateRef.current = Date.now(); remoteRef.current(cars); },
       again: () => { setRoster(null); setPhase('lobby'); },
     });
     roomRef.current = room;
@@ -82,6 +93,13 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     roomRef.current?.update(me);
     try { localStorage.setItem('race_name', me.name); localStorage.setItem('race_color', String(me.color)); } catch { /* private mode */ }
   }, [me]);
+  useEffect(() => { try { localStorage.setItem('race_laps', String(laps)); } catch { /* private mode */ } }, [laps]);
+  // in the garage: is a race of the others going on right now?
+  useEffect(() => {
+    if (phase !== 'lobby') return;
+    const iv = setInterval(() => setBusyRace(Date.now() - lastStateRef.current < 2500), 1000);
+    return () => clearInterval(iv);
+  }, [phase]);
 
   const link = code ? `${window.location.origin}/igra?race=${code}${tg ? '&tg=1' : ''}` : '';
   const share = async () => {
@@ -127,7 +145,11 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       used.add(x.color);
     }
     if (addBots) fillBots(r, 3);
-    roomRef.current?.start(r);
+    const msg: StartMsg = { roster: r, host: me.id, laps, rid: Math.random().toString(36).slice(2, 10) };
+    ridRef.current = msg.rid;
+    roomRef.current?.start(msg);
+    // say it again a few times: a phone whose connection blinked still gets the start
+    [700, 1500, 2300].forEach(ms => setTimeout(() => roomRef.current?.start(msg), ms));
     setHost(me.id); setRoster(r); setPhase('race');
   };
   const again = () => {
@@ -147,6 +169,8 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     try { world = createWorld(canvasRef.current, track); }
     catch { setHud(h => ({ ...h, count: 'Телефон не вміє показувати 3D 😔' })); return; }
     const isHost = host === me.id;
+    RACE.laps = laps;
+    const LAPS = laps;
     const cars = new Map<string, Car>();
     const shown = new Map<string, Car>();   // what is drawn (others: smoothed)
     const target = new Map<string, { s: Snap; at: number }>();
@@ -155,10 +179,10 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     roster.forEach((r, k) => {
       const c = gridCar(track, r.id, k);
       shown.set(r.id, c);
-      world.addCar(r.id, CAR_COLORS[r.color], r.id === me.id ? undefined : r.name);
+      world.addCar(r.id, CAR_COLORS[r.color], r.name);
       if (r.id === me.id || (r.bot && isHost)) {
         cars.set(r.id, c); starClocks.set(r.id, newStars());
-        if (r.bot) brains.set(r.id, newBrain([0.97, 0.995, 0.95, 0.98][k % 4]));
+        if (r.bot) brains.set(r.id, newBrain([0.95, 0.975, 0.93, 0.96][k % 4]));
       }
     });
     const mine = cars.get(me.id)!;
@@ -208,8 +232,8 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       if (e.land) sfx.land();
       if (e.bump && Math.random() < 0.15) sfx.bump();
       if (e.lap && mine.lap > 0 && mine.lap < LAPS) sfx.lap();
-      if (e.finish) { finishedAt = now; }
-      mine.ev = {};
+      if (mine.finished && !finishedAt) finishedAt = now;
+      cars.forEach(c => { c.ev = {}; });
       motorSound(go && !mine.finished, mine.speed / MAX);
       // the others: smoothly towards what came over the internet
       target.forEach(({ s, at }, id) => {
@@ -295,6 +319,7 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <h1 className="text-3xl font-black text-white mb-2">Гонки</h1>
         <p className="text-zinc-400 mb-6">Карти у світі з кубиків. Газ — сам, кермо — пальчиком ліворуч чи праворуч. 3 кола, зірочки, трамплін!</p>
         <NameColor me={me} setMe={setMe} taken={[]} />
+        <LapChooser laps={laps} setLaps={setLaps} />
         <div className="grid gap-3 mt-5">
           <button onClick={withFriends} className="flex items-center justify-center gap-2 bg-[#FFC300] text-black font-black py-4 rounded-2xl text-lg"><Users size={22} /> З друзями (за посиланням)</button>
           <button onClick={withBots} className="flex items-center justify-center gap-2 bg-zinc-800 text-white font-black py-4 rounded-2xl text-lg"><Bot size={22} /> З комп'ютерами</button>
@@ -328,6 +353,8 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             </div>
           ))}
         </div>
+        <LapChooser laps={laps} setLaps={setLaps} />
+        {busyRace && <p className="text-amber-300 text-sm mt-3">🏁 Зараз інші ще їдуть — дочекайтеся кінця, і поїдете разом наступну гонку.</p>}
         <label className="flex items-center justify-center gap-2 text-zinc-300 text-sm mt-3">
           <input type="checkbox" checked={addBots} onChange={e => setAddBots(e.target.checked)} className="w-5 h-5 accent-[#FFC300]" />
           Додати комп'ютери, щоб було 3 машинки
@@ -355,7 +382,7 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       {/* top: lap, place, stars */}
       <div className="absolute top-0 inset-x-0 p-3 flex items-start justify-between pointer-events-none" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
         <div className="flex flex-col gap-2">
-          <div className="bg-black/55 rounded-2xl px-3 py-1.5 text-white font-black text-lg">Коло {hud.lap}/{LAPS}</div>
+          <div className="bg-black/55 rounded-2xl px-3 py-1.5 text-white font-black text-lg">Коло {hud.lap}/{laps}</div>
           <div className="bg-black/55 rounded-2xl px-3 py-1.5 text-white font-black text-lg">⭐ {hud.stars}</div>
         </div>
         <div className="bg-black/55 rounded-2xl px-4 py-1 text-center">
@@ -400,6 +427,16 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     </div>
   );
 };
+
+/** how many laps */
+const LapChooser: React.FC<{ laps: number; setLaps: (n: number) => void }> = ({ laps, setLaps }) => (
+  <div className="flex items-center justify-center gap-2 mt-3">
+    <span className="text-zinc-400 text-sm font-bold">Кіл:</span>
+    {[1, 3, 5].map(n => (
+      <button key={n} onClick={() => setLaps(n)} className={`w-12 h-10 rounded-xl font-black ${laps === n ? 'bg-[#FFC300] text-black' : 'bg-zinc-800 text-white'}`}>{n}</button>
+    ))}
+  </div>
+);
 
 /** name and colour of my kart */
 const NameColor: React.FC<{ me: Member; setMe: (m: Member) => void; taken: number[] }> = ({ me, setMe, taken }) => (

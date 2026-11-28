@@ -4,7 +4,7 @@ import { supabase } from '../../supabaseClient';
 import { computeDots, canPut, botMove, type Move } from './dots';
 import { inTelegram, telegramApp } from './telegram';
 import FortressBoard from './FortressBoard';
-import { botAction, makeReplayer, boardSize, type Action } from './fortress';
+import { botAction, makeReplayer, boardSize, type Action, type BotLevel } from './fortress';
 
 /**
  * «Точки» for two players by a link (/igra?g=<id>): one starts a game and sends the link, the other opens it.
@@ -12,7 +12,7 @@ import { botAction, makeReplayer, boardSize, type Action } from './fortress';
  * With no partner, the game is played against the computer on this phone (blue).
  */
 type Mode = 'dots' | 'fort';
-type Game = { id: string; w: number; h: number; moves: any[]; joined: boolean; finished: boolean; mode?: Mode; players?: number; seated?: number };
+type Game = { id: string; w: number; h: number; moves: any[]; joined: boolean; finished: boolean; mode?: Mode; players?: number; seated?: number; no?: number };
 type Seat = { token?: string; player: number };
 
 const COLORS = ['', '#ef4444', '#3b82f6'];
@@ -33,6 +33,8 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [vsBot, setVsBot] = useState(false);
   /** how many players in «Фортеці» (you + bots, or friends) */
   const [fortN, setFortN] = useState(2);
+  /** how strong the computers are in the live game */
+  const [level, setLevel] = useState<BotLevel>('normal');
   const svgRef = useRef<SVGSVGElement>(null);
 
   const tg = inTelegram();
@@ -71,7 +73,7 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const startBot = (mode: Mode = game?.mode || 'dots', n = game?.players || fortN) => {
     setErr(''); setId(''); setVsBot(true); setSeat({ player: 1 });
     const [w, h] = mode === 'fort' ? boardSize(n) : [15, 20];
-    setGame({ id: 'bot', w, h, moves: [], joined: true, finished: false, mode, players: mode === 'fort' ? n : 2, seated: n });
+    setGame({ id: 'bot', w, h, moves: [], joined: true, finished: false, mode, players: mode === 'fort' ? n : 2, seated: n, no: Date.now() });
     window.history.replaceState({}, '', '/igra');
   };
 
@@ -97,7 +99,15 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const actPending = useRef(0);
   const act = async (a: Action) => {
     if (!game || !seat) return;
+    if (!vsBot) return actOnline(a);
     if (vsBot) { setGame(g => g && { ...g, moves: [...g.moves, { ...a, p: 1 }] }); return; }
+  };
+  // the live game against computers: a whole round of the world at once (every action knows whose it is)
+  const actBatch = (list: Action[]) => {
+    setGame(g => g && { ...g, moves: [...g.moves, ...list] });
+  };
+  const actOnline = async (a: Action) => {
+    if (!game || !seat) return;
     if (!seat.token) return;
     setGame(g => g && { ...g, moves: [...g.moves, { ...a, p: seat.player }] });
     // one after another: a squad sends several orders in a row, the server must get them in this order
@@ -114,7 +124,7 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   };
   // the computer plays its whole turn, one action at a time, slow enough to watch the tanks drive and shoot
   useEffect(() => {
-    if (!vsBot || !fort || !game) return;
+    if (!vsBot || !fort || !game || fort) return; // «Фортеці» against computers is the live game now: FortressBoard drives it
     const st = botReplay.current(game.moves as Action[], game.players || 2, [game.w, game.h]);
     if (st.winner || st.turn === 1) return;
     const t = setTimeout(() => {
@@ -186,11 +196,17 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <h1 className="text-3xl font-black text-white mb-6">Ігри</h1>
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 mb-4 text-left">
           <h2 className="text-xl font-black text-white">🏰 Фортеці</h2>
-          <p className="text-zinc-400 text-sm mb-3">Покрокова стратегія: замкніть коло — це ваша фортеця. Будуйте башти, казарми, наймайте воїнів і танки, захоплюйте чужі фортеці.</p>
+          <p className="text-zinc-400 text-sm mb-3">Стратегія на аркуші в клітинку: замкніть коло — це ваша фортеця. Будуйте, копайте золото, збирайте армію і зруйнуйте чужі фортеці. <b className="text-white">З ботами — жива гра в реальному часі</b>, з друзями — покрокова.</p>
           <div className="flex items-center gap-2 mb-3">
             <span className="text-zinc-400 text-sm">Гравців:</span>
             {[2, 3, 4].map(k => (
               <button key={k} onClick={() => setFortN(k)} className={`w-10 h-9 rounded-lg font-black text-sm ${fortN === k ? 'bg-[#FFC300] text-black' : 'bg-zinc-800 text-white'}`}>{k}</button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-zinc-400 text-sm">Боти:</span>
+            {([['easy', 'Легкі'], ['normal', 'Середні'], ['hard', 'Сильні']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setLevel(k)} className={`px-3 h-9 rounded-lg font-black text-sm ${level === k ? 'bg-[#FFC300] text-black' : 'bg-zinc-800 text-white'}`}>{label}</button>
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -227,7 +243,7 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           </div>
         )}
         {err && <p className="text-red-400 text-xs text-center mb-1">{err}</p>}
-        <FortressBoard key={`${game.id}-${game.players}`} actions={game.moves as Action[]} n={game.players || 2} size={[game.w, game.h]} me={seat?.player || 0} vsBot={vsBot} joined={game.joined} busy={busy} onAct={act}
+        <FortressBoard key={`${game.id}-${game.players}-${game.no || 0}`} live={vsBot} level={level} onBatch={actBatch} actions={game.moves as Action[]} n={game.players || 2} size={[game.w, game.h]} me={seat?.player || 0} vsBot={vsBot} joined={game.joined} busy={busy} onAct={act}
           footer={<>
             <button onClick={() => (vsBot ? startBot('fort') : newGame('fort'))} className="h-10 px-3 rounded-xl bg-zinc-800 text-white font-bold text-sm flex items-center gap-1 whitespace-nowrap"><Plus size={16} /> Нова гра</button>
             <button onClick={() => { setVsBot(false); setGame(null); setId(''); window.history.replaceState({}, '', '/igra'); }} className="h-10 px-3 rounded-xl bg-zinc-800 text-white font-bold text-sm whitespace-nowrap">Інші ігри</button>

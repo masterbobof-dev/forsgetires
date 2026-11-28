@@ -58,6 +58,9 @@ export const useAuth = ({ onLogin, onLogout }: UseAuthOptions = {}) => {
   const [authSuccess, setAuthSuccess] = useState('');
   const [verifying, setVerifying] = useState(false);
 
+  /** the same values under other names, for the handlers that read the real fields of the form */
+  const emailState = email, passwordState = password;
+
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [touched, setTouched] = useState<Partial<Record<keyof FieldErrors, boolean>>>({});
 
@@ -72,9 +75,9 @@ export const useAuth = ({ onLogin, onLogout }: UseAuthOptions = {}) => {
 
   const touchField = (field: keyof FieldErrors) => setTouched(prev => ({ ...prev, [field]: true }));
 
-  const isFormValid = () => {
-    if (validateEmail(email)) return false;
-    if (authMode !== 'forgot' && validatePassword(password, authMode)) return false;
+  const isFormValid = (em = email, pw = password) => {
+    if (validateEmail(em)) return false;
+    if (authMode !== 'forgot' && validatePassword(pw, authMode)) return false;
     if (authMode === 'register' && (!fullName.trim() || validatePhone(phone))) return false;
     return true;
   };
@@ -126,10 +129,18 @@ export const useAuth = ({ onLogin, onLogout }: UseAuthOptions = {}) => {
     resetForm();
   };
 
-  const handleAuthAction = async () => {
+  /**
+   * `typed` = what is really in the fields of the form. A phone that fills in a saved email and password by itself
+   * (iPhone keychain, Chrome) sometimes does not tell the page, so the page would think the fields are empty.
+   */
+  const handleAuthAction = async (typed?: { email?: string; password?: string }) => {
     if (verifying) return;
+    const email = typed?.email || emailState;
+    const password = typed?.password || passwordState;
+    if (email !== emailState) setEmail(email);
+    if (password !== passwordState) setPassword(password);
     setTouched({ email: true, password: true, fullName: true, phone: true });
-    if (!isFormValid()) return;
+    if (!isFormValid(email, password)) return;
 
     setVerifying(true);
     setAuthError('');
@@ -169,7 +180,9 @@ export const useAuth = ({ onLogin, onLogout }: UseAuthOptions = {}) => {
     }
   };
 
-  const handlePasswordReset = async () => {
+  const handlePasswordReset = async (typed?: { email?: string }) => {
+    const email = typed?.email || emailState;
+    if (email !== emailState) setEmail(email);
     setTouched({ email: true });
     if (validateEmail(email)) { setAuthError('Введіть коректний Email.'); return; }
     if (verifying) return;

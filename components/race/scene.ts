@@ -410,7 +410,7 @@ export const createWorld = (canvas: HTMLCanvasElement, t: Track) => {
       m.body.position.y = -(c.bounce || 0) * 0.35 * Math.cos(clock * 30) * (c.bounce || 0); // springs after a landing
       if (m.label) { // the name stays readable near and far
         const d = camera.position.distanceTo(m.group.position);
-        const k = Math.max(0.8, Math.min(3.2, d / 16));
+        const k = c === me ? 0.6 : Math.max(0.8, Math.min(3.2, d / 16)); // mine: small and low, so it does not hide the road
         m.label.scale.set(4 * k, 1.25 * k, 1);
         m.label.position.y = 4.2 + k * 0.6;
       }

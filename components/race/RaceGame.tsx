@@ -226,7 +226,7 @@ const RaceGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       }
       // sounds and effects of my kart
       const e = mine.ev;
-      if (e.star) { sfx.star(); world.spawn(mine.x, mine.y + 2, mine.z, '#fcd34d', 10, 8, 0.4, 0.6); }
+      if (e.star) { sfx.star(); world.spawn(mine.x, mine.y + 2, mine.z, '#fcd34d', 10, 7, 0.25, 0.5); }
       if (e.boost) sfx.boost();
       if (e.jump) sfx.jump();
       if (e.land) sfx.land();

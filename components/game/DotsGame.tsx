@@ -3,7 +3,7 @@ import { ArrowLeft, Copy, Share2, Loader2, Flag, Plus, Bot, Users } from 'lucide
 import { supabase } from '../../supabaseClient';
 import { computeDots, canPut, botMove, type Move } from './dots';
 import { inTelegram, telegramApp } from './telegram';
-import FortressBoard from './FortressBoard';
+import FortressBoard, { PCOLORS, PNAMES } from './FortressBoard';
 import { botAction, makeReplayer, boardSize, type Action, type BotLevel } from './fortress';
 
 /**
@@ -46,7 +46,16 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     setGame(data as Game);
   }, []);
 
-  // open a game by the link: take the second place if it is free, else watch
+  /** take a place again (the link was opened in another window or browser first, and the place was given there) */
+  const takeSeat = async (gid: string, n: number) => {
+    const { data, error } = await supabase.rpc('dots_seat', { p_id: gid, p_seat: n });
+    if (error || !data?.token) { setErr('Не вдалося зайняти місце'); return null; }
+    const s: Seat = { token: data.token, player: data.player };
+    saveSeat(gid, s); setSeat(s); setErr('');
+    return s;
+  };
+  // open a game by the link: take the next free place; if all are taken — in a game for two the guest plays
+  // the second player anyway, in a bigger game he chooses his colour (see the buttons above the board)
   useEffect(() => {
     if (!id) return;
     (async () => {
@@ -56,6 +65,10 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         if (error) { setErr(error.message.includes('не знайдено') ? 'Гру не знайдено' : 'Не вдалося підключитися'); return; }
         s = { token: data.token, player: data.player };
         if (s.player) saveSeat(id, s);
+        else {
+          const { data: g } = await supabase.rpc('dots_get', { p_id: id });
+          if (g && (g.players || 2) <= 2) s = (await takeSeat(id, 2)) || s;
+        }
       }
       setSeat(s);
       load(id);
@@ -243,6 +256,16 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           </div>
         )}
         {err && <p className="text-red-400 text-xs text-center mb-1">{err}</p>}
+        {!vsBot && seat?.player === 0 && (
+          <div className="mb-2 p-2 rounded-xl bg-zinc-900 border border-zinc-700 text-center">
+            <p className="text-zinc-300 text-xs mb-1.5">Усі місця зайняті, ви дивитеся гру. Якщо ви гравець — оберіть свій колір:</p>
+            <div className="flex justify-center gap-2">
+              {Array.from({ length: (game.players || 2) - 1 }, (_, k) => k + 2).map(k => (
+                <button key={k} onClick={() => takeSeat(game.id, k)} className="h-9 px-3 rounded-lg text-white text-xs font-black" style={{ background: PCOLORS[k] }}>{PNAMES[k]}</button>
+              ))}
+            </div>
+          </div>
+        )}
         <FortressBoard key={`${game.id}-${game.players}-${game.no || 0}`} live={vsBot} level={level} onBatch={actBatch} actions={game.moves as Action[]} n={game.players || 2} size={[game.w, game.h]} me={seat?.player || 0} vsBot={vsBot} joined={game.joined} busy={busy} onAct={act}
           footer={<>
             <button onClick={() => (vsBot ? startBot('fort') : newGame('fort'))} className="h-10 px-3 rounded-xl bg-zinc-800 text-white font-bold text-sm flex items-center gap-1 whitespace-nowrap"><Plus size={16} /> Нова гра</button>

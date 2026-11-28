@@ -5,9 +5,9 @@ import type { AuthState } from '../../useAuth';
 
 // Input with inline validation
 export const AuthField = ({
-  type, value, onChange, onBlur, placeholder, icon, error, touched, autoComplete, inputMode,
+  type, value, onChange, onBlur, placeholder, icon, error, touched, autoComplete, inputMode, name,
 }: {
-  type: string; value: string; onChange: (v: string) => void; onBlur: () => void;
+  type: string; name?: string; value: string; onChange: (v: string) => void; onBlur: () => void;
   placeholder: string; icon: React.ReactNode; error?: string; touched?: boolean;
   autoComplete?: string; inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
 }) => {
@@ -21,8 +21,10 @@ export const AuthField = ({
         <span className="absolute left-3 text-zinc-500">{icon}</span>
         <input
           type={type}
+          name={name}
           value={value}
           onChange={e => onChange(e.target.value)}
+          onInput={e => { const v = (e.target as HTMLInputElement).value; if (v !== value) onChange(v); }}
           onBlur={onBlur}
           placeholder={placeholder}
           autoComplete={autoComplete}
@@ -46,13 +48,19 @@ const Message: React.FC<{ auth: AuthState }> = ({ auth }) =>
     </div>
   ) : null;
 
+/** what is really written in the fields (a phone can fill them in by itself without telling the page) */
+const typedIn = (f: HTMLFormElement) => {
+  const d = new FormData(f);
+  return { email: String(d.get('email') || '').trim(), password: String(d.get('password') || '') };
+};
+
 /** Email + password (+ name / phone on registration) form, or the "forgot password" form. */
 export const AuthFormBody: React.FC<{ auth: AuthState; allowRegister: boolean; accent?: 'yellow' | 'white' }> = ({ auth, allowRegister }) => {
   if (auth.authMode === 'forgot') {
     return (
-      <form className="flex flex-col items-center gap-4 animate-in fade-in slide-in-from-right-4 duration-300" onSubmit={e => { e.preventDefault(); auth.handlePasswordReset(); }}>
+      <form className="flex flex-col items-center gap-4 animate-in fade-in slide-in-from-right-4 duration-300" onSubmit={e => { e.preventDefault(); auth.handlePasswordReset(typedIn(e.currentTarget)); }}>
         <p className="text-zinc-400 text-sm text-center">Введіть email — надішлемо посилання для нового пароля.</p>
-        <AuthField type="email" value={auth.email} onChange={auth.setEmail} onBlur={() => auth.touchField('email')}
+        <AuthField type="email" name="email" value={auth.email} onChange={auth.setEmail} onBlur={() => auth.touchField('email')}
           placeholder="Email" icon={<Mail size={18} />} error={auth.fieldErrors.email} touched={auth.touched.email} autoComplete="email" inputMode="email" />
         <button type="submit" disabled={auth.verifying}
           className="w-full bg-[#FFC300] hover:bg-[#e6b000] text-black font-black py-3 rounded-xl transition-transform active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
@@ -68,7 +76,7 @@ export const AuthFormBody: React.FC<{ auth: AuthState; allowRegister: boolean; a
 
   const isRegister = auth.authMode === 'register';
   return (
-    <form className="flex flex-col items-center gap-3 animate-in fade-in duration-300" onSubmit={e => { e.preventDefault(); auth.handleAuthAction(); }}>
+    <form className="flex flex-col items-center gap-3 animate-in fade-in duration-300" onSubmit={e => { e.preventDefault(); auth.handleAuthAction(typedIn(e.currentTarget)); }}>
       {isRegister && (
         <>
           <AuthField type="text" value={auth.fullName} onChange={auth.setFullName} onBlur={() => auth.touchField('fullName')}
@@ -77,9 +85,9 @@ export const AuthFormBody: React.FC<{ auth: AuthState; allowRegister: boolean; a
             placeholder="Телефон: +380 __ ___ __ __" icon={<Phone size={18} />} error={auth.fieldErrors.phone} touched={auth.touched.phone} autoComplete="tel" inputMode="tel" />
         </>
       )}
-      <AuthField type="email" value={auth.email} onChange={auth.setEmail} onBlur={() => auth.touchField('email')}
+      <AuthField type="email" name="email" value={auth.email} onChange={auth.setEmail} onBlur={() => auth.touchField('email')}
         placeholder="Email" icon={<Mail size={18} />} error={auth.fieldErrors.email} touched={auth.touched.email} autoComplete="email" inputMode="email" />
-      <AuthField type="password" value={auth.password} onChange={auth.setPassword} onBlur={() => auth.touchField('password')}
+      <AuthField type="password" name="password" value={auth.password} onChange={auth.setPassword} onBlur={() => auth.touchField('password')}
         placeholder={isRegister ? 'Придумайте пароль (мін. 6 символів)' : 'Пароль'} icon={<Key size={18} />}
         error={auth.fieldErrors.password} touched={auth.touched.password} autoComplete={isRegister ? 'new-password' : 'current-password'} />
 

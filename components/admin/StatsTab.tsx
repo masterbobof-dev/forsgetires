@@ -49,69 +49,23 @@ const StatsTab: React.FC = () => {
           if (new Date(o.created_at) >= weekAgo) lastWeekProfit += orderProfit;
       });
 
-      // 2. Analytics (Last 30 Days)
-      const thirtyDaysAgo = new Date(); thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-      const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-
-      const { data: analytics, error } = await supabase
-        .from('analytics_events')
-        .select('*')
-        .gte('created_at', thirtyDaysAgo.toISOString())
-        .order('created_at', { ascending: false });
-
-      let uniqueToday = 0;
-      let uniqueYesterday = 0;
-      const yesterdayStart = new Date(todayStart); yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-      
-      const deviceCount: Record<string, number> = {};
-      const cityCount: Record<string, number> = {};
-      const browserCount: Record<string, number> = {};
-      const sessionsToday = new Set();
-      const sessionsYesterday = new Set();
-      const sessionsTotal = new Set();
-      const viewCounts: Record<string, {name: string, count: number}> = {};
-      const cartCounts: Record<string, {name: string, count: number}> = {};
-
-      if (analytics && !error) {
-          analytics.forEach(ev => {
-              sessionsTotal.add(ev.session_id);
-              const evDate = new Date(ev.created_at);
-              if (evDate >= todayStart) sessionsToday.add(ev.session_id);
-              else if (evDate >= yesterdayStart) sessionsYesterday.add(ev.session_id);
-
-              if (ev.device_type) deviceCount[ev.device_type] = (deviceCount[ev.device_type] || 0) + 1;
-              if (ev.city) cityCount[ev.city] = (cityCount[ev.city] || 0) + 1;
-              if (ev.browser_name) browserCount[ev.browser_name] = (browserCount[ev.browser_name] || 0) + 1;
-
-              if (ev.event_type === 'view_item' && ev.item_name) {
-                  const id = ev.item_id || ev.item_name;
-                  if(!viewCounts[id]) viewCounts[id] = { name: ev.item_name, count: 0 };
-                  viewCounts[id].count++;
-              }
-              if (ev.event_type === 'add_to_cart' && ev.item_name) {
-                  const id = ev.item_id || ev.item_name;
-                  if(!cartCounts[id]) cartCounts[id] = { name: ev.item_name, count: 0 };
-                  cartCounts[id].count++;
-              }
-          });
-      }
-
-      const trend = sessionsYesterday.size > 0 ? Math.round(((sessionsToday.size - sessionsYesterday.size) / sessionsYesterday.size) * 100) : 0;
+      // 2. Visitors today and yesterday: the same count as the block «Відвідувачі сайту» below
+      // (days from midnight in Kyiv, robots left out, counted in the base — not the first 1000 events only)
+      const { data: vs } = await supabase.rpc('visitor_stats', { p_days: 2 });
+      const byDay: { d: string; visitors: number }[] = (vs as any)?.by_day || [];
+      const kyivDay = (shift: number) => new Date(Date.now() - shift * 864e5).toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' });
+      const today = byDay.find(x => x.d === kyivDay(0))?.visitors || 0;
+      const yesterday = byDay.find(x => x.d === kyivDay(1))?.visitors || 0;
+      const trend = yesterday > 0 ? Math.round(((today - yesterday) / yesterday) * 100) : 0;
 
       setStats({ 
           totalOrders: ordersCount || 0, totalTyres: tyresCount || 0, totalBookings: bookingCount || 0, 
           totalRevenue: profit,
-          revenueTrend: lastWeekProfit > 0 ? 12 : 0, 
-          uniqueVisitorsToday: sessionsToday.size, 
-          uniqueVisitorsTotal: sessionsTotal.size,
+          revenueTrend: 0, 
+          uniqueVisitorsToday: today,
+          uniqueVisitorsTotal: (vs as any)?.totals?.visitors || 0,
           visitorTrend: trend,
-          topViewed: Object.values(viewCounts).sort((a, b) => b.count - a.count).slice(0, 5),
-          topCart: Object.values(cartCounts).sort((a, b) => b.count - a.count).slice(0, 5),
-          recentEvents: analytics?.slice(0, 8) || [],
-          deviceType: deviceCount,
-          topCountries: [], 
-          topCities: Object.entries(cityCount).sort((a, b) => b[1] - a[1]).slice(0, 5),
-          topBrowsers: Object.entries(browserCount).sort((a, b) => b[1] - a[1]).slice(0, 5)
+          topViewed: [], topCart: [], recentEvents: [], deviceType: {}, topCountries: [], topCities: [], topBrowsers: []
       });
     } catch (e) { 
         console.error("Dashboard error", e); 

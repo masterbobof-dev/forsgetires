@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Copy, Share2, Loader2, Flag, Plus, Bot, Users } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import { computeDots, canPut, botMove, type Move } from './dots';
@@ -12,6 +12,8 @@ import { botAction, makeReplayer, boardSize, type Action, type BotLevel } from '
  * With no partner, the game is played against the computer on this phone (blue).
  */
 type Mode = 'dots' | 'fort';
+/** the race is big (3D) — it is loaded only when somebody opens it */
+const RaceGame = lazy(() => import('../race/RaceGame'));
 type Game = { id: string; w: number; h: number; moves: any[]; joined: boolean; finished: boolean; mode?: Mode; players?: number; seated?: number; no?: number };
 type Seat = { token?: string; player: number };
 
@@ -36,6 +38,8 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   /** how strong the computers are in the live game */
   const [level, setLevel] = useState<BotLevel>('normal');
   const svgRef = useRef<SVGSVGElement>(null);
+  /** «Гонки» are open (by the button, or by a link /igra?race=…) */
+  const [race, setRace] = useState(() => new URLSearchParams(window.location.search).has('race'));
 
   const tg = inTelegram();
   useEffect(() => { document.title = 'Точки — гра для двох'; if (tg) telegramApp(); }, [tg]);
@@ -202,11 +206,23 @@ const DotsGame: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* no clipboard */ }
   };
 
+  if (race) {
+    return (
+      <Suspense fallback={<div className="py-24 flex justify-center"><Loader2 className="animate-spin text-[#FFC300]" size={36} /></div>}>
+        <RaceGame onBack={() => { setRace(false); window.history.replaceState({}, '', `/igra${tg ? '?tg=1' : ''}`); }} />
+      </Suspense>
+    );
+  }
+
   // --- the start screen ---
   if (!id && !vsBot) {
     return (
       <div data-app-ready className="max-w-md mx-auto px-4 py-10 text-center">
         <h1 className="text-3xl font-black text-white mb-6">Ігри</h1>
+        <button onClick={() => setRace(true)} className="w-full bg-gradient-to-br from-sky-500 to-emerald-500 rounded-2xl p-4 mb-4 text-left shadow-lg active:scale-[0.98] transition-transform">
+          <h2 className="text-2xl font-black text-white">🏎️ Гонки <span className="text-xs bg-[#FFC300] text-black rounded-full px-2 py-0.5 align-middle">нове</span></h2>
+          <p className="text-white/90 text-sm mt-1">Карти у світі з кубиків для всієї родини: 3 кола, зірочки, трамплін. По мережі з рідними або з комп'ютерами.</p>
+        </button>
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 mb-4 text-left">
           <h2 className="text-xl font-black text-white">🏰 Фортеці</h2>
           <p className="text-zinc-400 text-sm mb-3">Стратегія на аркуші в клітинку: замкніть коло — це ваша фортеця. Будуйте, копайте золото, збирайте армію і зруйнуйте чужі фортеці. <b className="text-white">З ботами — жива гра в реальному часі</b>, з друзями — покрокова.</p>

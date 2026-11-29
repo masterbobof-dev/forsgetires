@@ -140,6 +140,39 @@ async function build(pathname, query) {
           + `<ul>${topics.map((t) => `<li>${link(forumPath(t), t.title)} — ${t.replies_count} відп.</li>`).join('')}</ul>${navBlock(cats)}`,
       };
     }
+    // the parts analogs directory: all models, or one model's parts by nodes
+    const an = pathname.match(/^\/forum\/analogy(?:-([a-z0-9-]+))?\/?$/);
+    if (an) {
+      const ST = { checked: 'Перевірено', owner: 'Досвід власника', catalog: 'За каталогом', list: 'Форумний список', unverified: 'На перевірці', nofit: 'НЕ підходить' };
+      const crumbs = [{ name: 'Форум', url: SITE_URL + '/forum' }, { name: 'Аналоги запчастин', url: SITE_URL + '/forum/analogy' }];
+      if (!an[1]) {
+        const rows = await rest('forum_analogs?select=brand,model,model_slug&order=brand,model');
+        const models = [...new Map(rows.map((r) => [r.model_slug, r])).values()];
+        const count = (slug) => rows.filter((r) => r.model_slug === slug).length;
+        const brands = [...new Set(models.map((r) => r.brand))];
+        return {
+          title: `Аналоги запчастин: що ставили з інших машин — довідник | ${SHOP_NAME}`,
+          description: `Довідник взаємозамінності: ${rows.length} замін для ${models.length} моделей (Chery, Geely, BYD, Great Wall, JAC, FAW, Nissan Navara, L200, Sprinter та інші) — деталі, номери, досвід власників.`,
+          url: SITE_URL + '/forum/analogy', crumbs,
+          content: `<nav>${link('/forum', 'Форум')}</nav><h1>Аналоги запчастин</h1><p>Що ставили з інших машин: деталь, донор, номер і досвід власників. Пошук по деталі або номеру.</p>`
+            + brands.map((b) => `<h2>${esc(b)}</h2><ul>${models.filter((r) => r.brand === b).map((r) => `<li>${link('/forum/analogy-' + r.model_slug, 'Аналоги запчастин ' + r.model)} — ${count(r.model_slug)} замін</li>`).join('')}</ul>`).join('')
+            + navBlock(cats),
+        };
+      }
+      const rows = await rest(`forum_analogs?select=node,part,donor,numbers,status,note,model,variant&model_slug=eq.${encodeURIComponent(an[1])}&order=sort`);
+      if (!rows.length) return { status: 404, noindex: true, title: `Не знайдено | ${SHOP_NAME}`, description: 'Довідник аналогів запчастин.', url: SITE_URL + '/forum/analogy', content: `<h1>Не знайдено</h1><p>${link('/forum/analogy', 'Усі машини')}</p>` };
+      const model = rows[0].model;
+      const nodes = [...new Set(rows.map((r) => r.node))];
+      const url = `${SITE_URL}/forum/analogy-${an[1]}`;
+      return {
+        title: `Аналоги запчастин ${model}: що підходить з інших авто | ${SHOP_NAME}`,
+        description: `${rows.length} замін для ${model}: ${rows.slice(0, 4).map((r) => `${r.part}${r.donor ? ' — ' + r.donor : ''}`).join('; ')}. Номери деталей і досвід власників.`,
+        url, crumbs: [...crumbs, { name: model, url }],
+        content: `<nav>${link('/forum', 'Форум')} › ${link('/forum/analogy', 'Аналоги запчастин')}</nav><h1>Аналоги запчастин ${esc(model)}</h1>`
+          + nodes.map((n) => `<h2>${esc(n)}</h2><ul>${rows.filter((r) => r.node === n).map((r) => `<li><b>${esc(r.part)}</b>${r.donor ? ` ← ${esc(r.donor)}` : ''}${r.numbers?.length ? ` (${r.numbers.map(esc).join(', ')})` : ''} — ${ST[r.status] || ''}${r.note ? `. ${esc(r.note)}` : ''}</li>`).join('')}</ul>`).join('')
+          + `<p>${link('/forum/analogy', 'Усі машини в довіднику')}</p>${navBlock(cats)}`,
+      };
+    }
     // people's profiles and private messages: shown by the website itself, not for search engines
     if (/^\/forum\/(user-\d+|messages|replies)\/?$/.test(pathname)) {
       const msgs = pathname.startsWith('/forum/messages') || pathname.startsWith('/forum/replies');

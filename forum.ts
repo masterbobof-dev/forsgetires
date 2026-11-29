@@ -30,8 +30,11 @@ export const forumPath = (t?: Pick<ForumTopic, 'id' | 'title'> | null) => {
   return `/forum/${t.id}${s ? `-${s}` : ''}`;
 };
 /** /forum/123-... → 123; /forum/new → 'new'; /forum/messages → 'messages'; /forum/replies → 'replies'; /forum/user-5 → { user: 5 }; /forum → null */
-export type ForumRoute = number | 'new' | 'messages' | 'replies' | { user: number } | null;
+export type ForumRoute = number | 'new' | 'messages' | 'replies' | { user: number } | { analogs: string | null } | null;
 export const forumRoute = (path = window.location.pathname): ForumRoute => {
+  // the parts analogs directory: /forum/analogy, /forum/analogy-<model>
+  const a = path.match(/^\/forum\/analogy(?:-([a-z0-9-]+))?\/?$/);
+  if (a) return { analogs: a[1] || null };
   const u = path.match(/^\/forum\/user-(\d+)/);
   if (u) return { user: Number(u[1]) };
   if (/^\/forum\/messages/.test(path)) return 'messages';

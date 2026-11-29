@@ -15,6 +15,8 @@ import { ProfileView, MessagesView } from './ForumPeople';
 import RepliesView from './RepliesView';
 import LiveTopic from './LiveTopic';
 import LivePost from './LivePost';
+import AnalogsView from './AnalogsView';
+import { fetchAnalogs, analogsPath, type Analog } from '../../forumAnalogs';
 
 const sectionHref = (slug: string) => `/forum?c=${slug}`;
 
@@ -74,6 +76,18 @@ const TopicRow: React.FC<{ t: ForumTopic; all: ForumSection[]; showSection?: boo
   </li>
 );
 
+const AnalogsTile: React.FC<{ hint?: string }> = ({ hint }) => (
+  <a href={analogsPath()} onClick={linkClick(analogsPath())}
+    className="flex items-center gap-4 bg-gradient-to-br from-[#FFC300] to-amber-500 text-black rounded-2xl p-4 mb-4 shadow-lg active:scale-[0.99] transition-transform">
+    <span className="text-4xl">🔍</span>
+    <span className="flex-1 min-w-0">
+      <b className="block text-lg md:text-xl font-black leading-tight">Аналоги запчастин</b>
+      <span className="block text-sm font-medium">{hint || 'Що ставили з інших машин: пошук по деталі чи номеру, розбивка по вузлах'}</span>
+    </span>
+    <ChevronRight size={24} className="shrink-0" />
+  </a>
+);
+
 /** Small action button of the shop's tools. */
 const Tool: React.FC<{ onClick: () => void; icon: React.ReactNode; label: string; danger?: boolean }> = ({ onClick, icon, label, danger }) => (
   <button onClick={onClick} className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${danger ? 'border-red-900 text-red-400 hover:bg-red-950/40' : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'}`}>{icon}{label}</button>
@@ -129,6 +143,7 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
       const all = await fetchSections();
       setSections(all);
       if (route === 'messages' || route === 'replies' || (route && typeof route === 'object')) {
+        // profile, messages and the analogs directory load themselves
         // profile and messages load themselves
       } else if (typeof route === 'number') {
         const r = await fetchTopic(route, !quiet);
@@ -155,6 +170,13 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
   };
 
   const current = sections.find(s => s.slug === section) || null;
+  // a topic that is a list of analogs: its cards in the directory (the long text is folded)
+  const [analogOf, setAnalogOf] = useState<Analog | null>(null);
+  useEffect(() => {
+    setAnalogOf(null);
+    if (!topic || !/^(kytay|viyskovi)/.test(topic.category)) return;
+    fetchAnalogs().then(all => setAnalogOf(all.find(a => a.topic_id === topic.id) || null), () => undefined);
+  }, [topic?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // search over all topics (title), a moment after typing stops
   const [searchResults, setSearchResults] = useState<ForumTopic[] | null>(null);
   useEffect(() => {
@@ -185,7 +207,9 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
   );
 
   let content: React.ReactNode;
-  if (route && typeof route === 'object') {
+  if (route && typeof route === 'object' && 'analogs' in route) {
+    content = <AnalogsView key={route.analogs || ''} slug={route.analogs} />;
+  } else if (route && typeof route === 'object' && 'user' in route) {
     content = <ProfileView pid={route.user} userId={userId} onLogin={() => auth.openAuthModal('login')} />;
   } else if (route === 'replies') {
     content = <RepliesView userId={userId} onLogin={() => auth.openAuthModal('login')} />;
@@ -227,7 +251,21 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
             </div>
             <h1 className="text-xl md:text-3xl font-black text-white mb-3 break-words">{topic.title}</h1>
             <Author name={topic.author_name} shop={topic.is_shop} date={topic.created_at} edited={topic.edited_at} avatar={topic.author_avatar} pid={topic.author_pid} />
-            <div className="mt-4"><Body text={topic.body} /></div>
+            {analogOf ? (
+              <>
+                <a href={analogsPath(analogOf.model_slug)} onClick={linkClick(analogsPath(analogOf.model_slug))}
+                  className="mt-4 flex items-center gap-3 bg-[#FFC300] text-black rounded-2xl p-4 hover:bg-[#ffd23f]">
+                  <Search size={22} className="shrink-0" />
+                  <span className="flex-1"><b className="block text-base">Зручніше — у довіднику: {analogOf.model}</b>
+                    <span className="text-sm">Усі заміни картками: пошук, розбивка по вузлах, номери копіюються, «є в магазині».</span></span>
+                  <ChevronRight size={20} />
+                </a>
+                <details className="mt-3 group">
+                  <summary className="cursor-pointer text-sm font-bold text-zinc-400 hover:text-white">Показати весь список текстом</summary>
+                  <div className="mt-3"><Body text={topic.body} /></div>
+                </details>
+              </>
+            ) : <div className="mt-4"><Body text={topic.body} /></div>}
             <Photos urls={topic.images} />
             {(isStaff || own.topic) && (
               <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-zinc-800">
@@ -300,6 +338,7 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
           </div>
           {newTopicButton}
         </div>
+        {/^(kytay|viyskovi)/.test(current.slug) && <AnalogsTile hint="Усі заміни для цих машин — картками, з пошуком і номерами" />}
         {kids.length > 0 && (
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl divide-y divide-zinc-800 mb-6 overflow-hidden">
             {kids.map(k => <SectionRow key={k.id} s={k} all={sections} stats={stats} />)}
@@ -322,6 +361,7 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
           </div>
           {newTopicButton}
         </div>
+        <AnalogsTile />
         {userId && (
           <details className="mb-4 bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
             <summary className="cursor-pointer text-sm font-bold text-zinc-300">Ваш значок на форумі — оберіть прикольну іконку або поставте своє фото</summary>

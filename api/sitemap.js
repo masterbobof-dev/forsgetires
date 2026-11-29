@@ -63,6 +63,11 @@ export default async function handler(req, res) {
     let topics = [];
     try { topics = await rest('forum_topics?select=id,title,last_reply_at&is_hidden=is.false&order=id'); } catch (e) { if (e instanceof DbUnavailable) throw e; /* no forum */ }
     for (const t of topics) xml += urlTag(SITE_URL + forumPath(t), { lastmod: day(t.last_reply_at), changefreq: 'weekly', priority: '0.5' });
+    // the parts analogs directory: its start page and one page per model
+    let models = [];
+    try { models = await rest('forum_analogs?select=model_slug&order=model_slug'); } catch (e) { if (e instanceof DbUnavailable) throw e; }
+    if (models.length) xml += urlTag(`${SITE_URL}/forum/analogy`, { changefreq: 'weekly', priority: '0.6' });
+    for (const slug of [...new Set(models.map((r) => r.model_slug))]) xml += urlTag(`${SITE_URL}/forum/analogy-${slug}`, { changefreq: 'weekly', priority: '0.5' });
     // forum sections and subsections (/forum?c=...)
     let fsec = [];
     try { fsec = await rest('forum_sections?select=slug&order=sort_order'); } catch (e) { if (e instanceof DbUnavailable) throw e; }

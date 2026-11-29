@@ -11,7 +11,6 @@ import ShopIntro from './shop/ShopIntro';
 import CategoryNav, { CategorySelection } from './shop/CategoryNav';
 import QuickFilters from './shop/QuickFilters';
 import HomeShowcase from './home/HomeShowcase';
-import AgroBanner from './shop/AgroBanner';
 import { FilterPanel, SearchBar, FilterSheet } from './shop/FilterToolbar';
 import ProductCard from './shop/ProductCard';
 import { GridSkeleton, EmptyResults, ShowMore, CategoryAbout, SwipeHint } from './shop/CatalogParts';
@@ -317,13 +316,7 @@ const TyreShop: React.FC<TyreShopProps> = ({
           />
         )}
 
-        {activeCategory === 'all' && agroCategory && (
-          <AgroBanner
-            onCategoryClick={() => changeCategory(agroCategory.id)}
-            featuredProducts={agroFeaturedProducts}
-            onProductClick={handleAgroProductClick}
-          />
-        )}
+        {/* the agro banner is off: agro tyres are out of season; seasonal offers are shown with the banners from the program */}
 
         {/* ── Catalogue: filters sidebar (desktop) + products ── */}
         <div className="lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-6 xl:gap-8">

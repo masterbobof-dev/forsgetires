@@ -164,5 +164,37 @@ const phone = async (browser, url) => {
   await shop.context.close();
 };
 
+// a product in the statistics opens «Товари» with that product found; a search word opens its search
+const stats = async (browser, url) => {
+  const shop = await openShop(browser, url, { user: OWNER(), viewport: { width: 1440, height: 900 } });
+  const { page, fake } = shop;
+  const ui = actions(shop);
+  const S = 'admin-stats-links';
+  const empty = [];
+  fake.rpc.visitor_stats = () => ({
+    totals: { visitors: 3, page_views: 9, viewers: 2, carters: 1, buyers: 0, searches: 1 }, orders: { count: 0, sum: 0 },
+    by_day: [], by_hour: [], cities: empty, countries: empty, devices: empty, os: empty, browsers: empty, sources: empty, pages: empty,
+    viewed: [{ name: VARTA, n: 2, id: '2001' }], carted: empty, wished: empty, ordered: empty, order_cities: empty,
+    searched: [{ name: 'varta', n: 1 }],
+  });
+
+  await step(shop, S, 'a viewed product opens in «Товари»', async () => {
+    await ui.goto(`${url}/admin`);
+    await ui.click(page.getByRole('navigation').getByRole('button', { name: 'Статистика' }).first());
+    await ui.click(page.getByRole('button', { name: new RegExp(VARTA.slice(0, 20)) }).first());
+    await until(async () => assert.equal(await page.locator('input[placeholder^="Пошук: назва"]').inputValue(), '#2001'));
+    await expectRows(page, 1);
+    assert.equal((await titles(page))[0].trim(), VARTA);
+  });
+
+  await step(shop, S, 'a search word opens its search', async () => {
+    await ui.click(page.getByRole('navigation').getByRole('button', { name: 'Статистика' }).first());
+    await ui.click(page.getByRole('button', { name: /^1\s*varta/ }).first());
+    await until(async () => assert.equal(await page.locator('input[placeholder^="Пошук: назва"]').inputValue(), 'varta'));
+  });
+
+  await shop.context.close();
+};
+
 // ---------------------------------------------------------------------------------------------
-runScenarios('admin', { browse, phone });
+runScenarios('admin', { browse, phone, stats });

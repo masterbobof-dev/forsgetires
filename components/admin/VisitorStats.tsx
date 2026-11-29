@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
-import { Users, Eye, ShoppingCart, CheckCircle, Search, MapPin, Smartphone, Globe, Clock, Loader2, Heart, Package, FileText, Share2 } from 'lucide-react';
+import { ChevronRight, Users, Eye, ShoppingCart, CheckCircle, Search, MapPin, Smartphone, Globe, Clock, Loader2, Heart, Package, FileText, Share2 } from 'lucide-react';
 
-type Row = { name: string; n: number };
+type Row = { name: string; n: number; id?: string | null };
+
+/** open the admin «Товари» with this product (by its number) or with these search words */
+export const openInProducts = (q: string) => window.dispatchEvent(new CustomEvent('admin-open-products', { detail: q }));
 type Data = {
   totals: { visitors: number; page_views: number; viewers: number; carters: number; buyers: number; searches: number };
   orders: { count: number; sum: number };
@@ -34,7 +37,7 @@ const DEVICE: Record<string, string> = { Mobile: 'Телефон', Desktop: 'К�
 const PAGES: Record<string, string> = { '/': 'Головна', '/account': 'Кабінет', '/faq': 'Поширені питання', '/dostavka': 'Доставка', '/kontakty': 'Контакти', '/garantiya': 'Гарантія', '/pro-nas': 'Про магазин', '/statti': 'Статті' };
 
 /** A ranked list with bars: who / what / how many. */
-const List: React.FC<{ title: string; icon: React.ReactNode; rows: Row[]; empty?: string; label?: (s: string) => string; unit?: string }> = ({ title, icon, rows, empty, label, unit }) => {
+const List: React.FC<{ title: string; icon: React.ReactNode; rows: Row[]; empty?: string; label?: (s: string) => string; unit?: string; open?: (r: Row) => string | null }> = ({ title, icon, rows, empty, label, unit, open }) => {
   const max = Math.max(1, ...rows.map(r => r.n));
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
@@ -42,14 +45,23 @@ const List: React.FC<{ title: string; icon: React.ReactNode; rows: Row[]; empty?
       {rows.length === 0 ? <p className="text-zinc-600 text-sm">{empty || 'Поки немає даних'}</p> : (
         <div className="space-y-1.5">
           {rows.map((r, i) => (
-            <div key={r.name + i} className="relative rounded-lg overflow-hidden bg-black/40">
-              <div className="absolute inset-y-0 left-0 bg-[#FFC300]/15" style={{ width: `${(r.n / max) * 100}%` }} />
-              <div className="relative flex items-center gap-2 px-2.5 py-1.5 text-sm">
-                <span className="text-zinc-500 text-xs w-5 shrink-0 tabular-nums">{i + 1}</span>
-                <span className="flex-1 min-w-0 truncate text-zinc-200" title={r.name}>{label ? label(r.name) : r.name}</span>
-                <span className="font-black text-white tabular-nums shrink-0">{r.n}{unit ? <span className="text-zinc-500 font-normal text-xs"> {unit}</span> : null}</span>
-              </div>
-            </div>
+            (() => {
+              const q = open ? open(r) : null;
+              const inner = (
+                <>
+                  <div className="absolute inset-y-0 left-0 bg-[#FFC300]/15" style={{ width: `${(r.n / max) * 100}%` }} />
+                  <div className="relative flex items-center gap-2 px-2.5 py-1.5 text-sm">
+                    <span className="text-zinc-500 text-xs w-5 shrink-0 tabular-nums">{i + 1}</span>
+                    <span className={`flex-1 min-w-0 truncate ${q ? 'text-white underline decoration-zinc-600 underline-offset-2' : 'text-zinc-200'}`} title={r.name}>{label ? label(r.name) : r.name}</span>
+                    <span className="font-black text-white tabular-nums shrink-0">{r.n}{unit ? <span className="text-zinc-500 font-normal text-xs"> {unit}</span> : null}</span>
+                    {q && <ChevronRight size={14} className="text-[#FFC300] shrink-0" />}
+                  </div>
+                </>
+              );
+              return q
+                ? <button key={r.name + i} type="button" onClick={() => openInProducts(q)} title="Відкрити в «Товари»" className="relative block w-full text-left rounded-lg overflow-hidden bg-black/40 hover:ring-1 hover:ring-[#FFC300]/60 active:bg-zinc-800">{inner}</button>
+                : <div key={r.name + i} className="relative rounded-lg overflow-hidden bg-black/40">{inner}</div>;
+            })()
           ))}
         </div>
       )}
@@ -134,12 +146,12 @@ const VisitorStats: React.FC = () => {
             <List title="Чим цікавляться (розділи)" icon={<Eye size={15} />} rows={data.interests || []} unit="відв." empty="Поки немає даних" />
             <List title="Звідки прийшли" icon={<Share2 size={15} />} rows={data.sources} empty="Збирається з сьогоднішнього дня" />
             <List title="Пристрої" icon={<Smartphone size={15} />} rows={data.devices} label={s => DEVICE[s] || s} />
-            <List title="Що дивляться (товари)" icon={<Eye size={15} />} rows={data.viewed} unit="разів" />
-            <List title="Що кладуть у кошик" icon={<ShoppingCart size={15} />} rows={data.carted} unit="разів" />
-            <List title="Що замовляють" icon={<Package size={15} />} rows={data.ordered} unit="шт" />
-            <List title="Що шукають на сайті" icon={<Search size={15} />} rows={data.searched} />
+            <List title="Що дивляться (товари)" icon={<Eye size={15} />} rows={data.viewed} unit="разів" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
+            <List title="Що кладуть у кошик" icon={<ShoppingCart size={15} />} rows={data.carted} unit="разів" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
+            <List title="Що замовляють" icon={<Package size={15} />} rows={data.ordered} unit="шт" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
+            <List title="Що шукають на сайті" icon={<Search size={15} />} rows={data.searched} open={r => r.name} />
             <List title="Які розділи й сторінки відкривають" icon={<FileText size={15} />} rows={data.pages} label={s => PAGES[s] || s} />
-            <List title="Додають в обране" icon={<Heart size={15} />} rows={data.wished} />
+            <List title="Додають в обране" icon={<Heart size={15} />} rows={data.wished} open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
             <List title="Куди замовляють" icon={<MapPin size={15} />} rows={data.order_cities} unit="зам." />
             <List title="Система телефону / комп'ютера" icon={<Smartphone size={15} />} rows={data.os} />
             <List title="Браузери та країни" icon={<Globe size={15} />} rows={[...data.browsers, ...data.countries]} />

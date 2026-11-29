@@ -96,11 +96,15 @@ export const fetchSectionStats = async () => {
   return map;
 };
 
-export const fetchTopics = async (opts: { slugs?: string[] | null; search?: string; limit?: number } = {}) => {
-  let q = supabase.from('forum_topics').select(TOPIC_FIELDS).order('is_pinned', { ascending: false }).order('last_reply_at', { ascending: false }).limit(opts.limit || 100);
+export const fetchTopics = async (opts: { slugs?: string[] | null; search?: string; limit?: number; popular?: boolean } = {}) => {
+  let q = supabase.from('forum_topics').select(TOPIC_FIELDS);
+  q = opts.popular ? q.order('views', { ascending: false }).order('replies_count', { ascending: false })
+    : q.order('is_pinned', { ascending: false }).order('last_reply_at', { ascending: false });
+  q = q.limit(opts.limit || 100);
   if (opts.slugs?.length) q = q.in('category', opts.slugs);
-  const s = opts.search?.trim().replace(/[%,()]/g, ' ');
-  if (s) q = q.ilike('title', `%${s}%`);
+  const s = opts.search?.trim().replace(/[%,()*]/g, ' ').replace(/\s+/g, ' ');
+  // every typed word must be in the title or in the text
+  if (s) for (const w of s.split(' ').filter(x => x.length >= 2).slice(0, 5)) q = q.or(`title.ilike.%${w}%,body.ilike.%${w}%`);
   const { data, error } = await q;
   if (error) throw error;
   return (data || []) as ForumTopic[];

@@ -116,3 +116,8 @@ export const searchAnalogs = (all: Analog[], query: string, filter?: (a: Analog)
   const rank = (a: Analog) => STATUS_ORDER.indexOf(a.status);
   return found.sort((a, b) => rank(a) - rank(b) || a.sort - b.sort);
 };
+
+// the model looked at last (shown on the forum's front page)
+const LAST_KEY = 'forum_last_model';
+export const rememberModel = (a: Pick<Analog, 'model' | 'model_slug'>) => { try { localStorage.setItem(LAST_KEY, JSON.stringify({ model: a.model, slug: a.model_slug })); } catch { /* private mode */ } };
+export const lastModel = (): { model: string; slug: string } | null => { try { return JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); } catch { return null; } };

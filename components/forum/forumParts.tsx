@@ -13,6 +13,66 @@ export const Body: React.FC<{ text: string }> = ({ text }) => (
   </div>
 );
 
+/** a short line that names a part of an article («Що робити:», «Ознаки:», «Nissan Navara D40 (2005–2015)») */
+const isHeading = (line: string, next?: string) => {
+  const l = line.trim();
+  if (l.length < 3 || l.length > 80 || /^[•—\-–+−\d]/.test(l)) return false;
+  return /:$/.test(l) || (!!next && /^\s*([•—–+−]|\d+[.)])/.test(next) && !/[.!?]$/.test(l));
+};
+const ListLine: React.FC<{ line: string }> = ({ line }) => {
+  const m = line.match(/^\s*([•—–\-]|\d+[.)]|\+|−)\s*(.*)$/);
+  if (!m) return <span className="block">{line}</span>;
+  const mark = m[1] === '+' ? <span className="text-emerald-400 font-black">+</span> : m[1] === '−' ? <span className="text-red-400 font-black">−</span>
+    : /\d/.test(m[1]) ? <span className="text-[#FFC300] font-black">{m[1]}</span> : <span className="text-[#FFC300]">•</span>;
+  return <span className="flex gap-2"><span className="shrink-0 w-4 text-center">{mark}</span><span className="flex-1">{m[2]}</span></span>;
+};
+
+/**
+ * The text of a topic. A long article gets «Коротко» (its first paragraph) and a list of its parts to jump to;
+ * its headings stand out and its lists are lists.
+ */
+export const ArticleBody: React.FC<{ text: string }> = ({ text }) => {
+  const paras = text.replace(/\r/g, '').split(/\n{2,}/).map(p => p.split('\n'));
+  const heads = paras.map((lines, i) => (isHeading(lines[0], lines[1]) ? { i, title: lines[0].trim().replace(/:$/, '') } : null)).filter(Boolean) as { i: number; title: string }[];
+  const long = text.length > 1100;
+  const summary = long && paras[0] && !heads.some(h => h.i === 0) && paras[0].join(' ').length <= 360 ? paras[0].join(' ') : null;
+  const jump = (i: number) => document.getElementById(`part-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return (
+    <div className="space-y-3 text-zinc-300 leading-relaxed">
+      {summary && (
+        <div className="bg-[#FFC300]/10 border border-[#FFC300]/30 rounded-xl p-3.5">
+          <p className="text-[11px] font-black uppercase text-[#FFC300] mb-1">Коротко</p>
+          <p className="text-white">{summary}</p>
+        </div>
+      )}
+      {long && heads.length >= 3 && (
+        <nav className="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+          <p className="text-[11px] font-black uppercase text-zinc-500 mb-1.5">Зміст</p>
+          <ol className="space-y-1">
+            {heads.map((h, k) => (
+              <li key={h.i}><button type="button" onClick={() => jump(h.i)} className="text-left text-sm text-zinc-200 hover:text-[#FFC300]"><span className="text-zinc-500 mr-1.5">{k + 1}.</span>{h.title}</button></li>
+            ))}
+          </ol>
+        </nav>
+      )}
+      {paras.map((lines, i) => {
+        if (summary && i === 0) return null;
+        const head = heads.find(h => h.i === i);
+        const rest = head ? lines.slice(1) : lines;
+        const listy = rest.length > 0 && rest.every(l => /^\s*([•—–\-+−]|\d+[.)])\s/.test(l) || !l.trim());
+        return (
+          <div key={i} id={`part-${i}`} style={{ scrollMarginTop: 'calc(var(--header-h, 64px) + 12px)' }}>
+            {head && <h3 className="text-white font-black text-base md:text-lg mt-2 mb-1">{head.title}</h3>}
+            {rest.length > 0 && (listy
+              ? <div className="space-y-1">{rest.filter(l => l.trim()).map((l, k) => <ListLine key={k} line={l} />)}</div>
+              : <p className="whitespace-pre-line break-words">{rest.join('\n')}</p>)}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const Photos: React.FC<{ urls: string[] }> = ({ urls }) => urls.length ? (
   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3">
     {urls.map(u => (

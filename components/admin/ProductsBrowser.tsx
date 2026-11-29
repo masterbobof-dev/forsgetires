@@ -80,6 +80,17 @@ const ProductsBrowser: React.FC = () => {
   const touchX = useRef<number | null>(null);
 
   useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 350); return () => clearTimeout(t); }, [search]);
+  // opened from the statistics: the product (#number) or the search words are put into the search
+  useEffect(() => {
+    const take = () => {
+      let v = '';
+      try { v = sessionStorage.getItem('admin_products_q') || ''; sessionStorage.removeItem('admin_products_q'); } catch { /* private mode */ }
+      if (v) { setCatId(null); setSearch(v); setQ(v); }
+    };
+    take();
+    window.addEventListener('admin-products-q', take);
+    return () => window.removeEventListener('admin-products-q', take);
+  }, []);
 
   const cat = categories.find(c => c.id === catId) || null;
   const root = cat?.parent_id ? categories.find(c => c.id === cat.parent_id) || null : null;
@@ -87,7 +98,9 @@ const ProductsBrowser: React.FC = () => {
   const load = async (p: number) => {
     setLoading(true);
     let query = supabase.from('tyres').select(FIELDS, { count: 'exact' });
-    if (q) {
+    const byId = q.match(/^#(\d+)$/);
+    if (byId) query = query.eq('id', Number(byId[1]));
+    else if (q) {
       // name, article, barcode, cross numbers, brand — every word must match
       for (const w of q.replace(/[%_(),]/g, ' ').split(/\s+/).filter(Boolean)) {
         query = query.or(`title.ilike.%${w}%,catalog_number.ilike.%${w}%,product_number.ilike.%${w}%,search_numbers.ilike.%${w}%,manufacturer.ilike.%${w}%`);
@@ -134,7 +147,7 @@ const ProductsBrowser: React.FC = () => {
         </div>
         <div className="relative">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Пошук: назва, артикул, штрихкод" inputMode="search"
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Пошук: назва, артикул, штрихкод, #номер" inputMode="search"
             className="w-full h-11 bg-zinc-900 border border-zinc-800 rounded-xl pl-9 pr-9 text-white text-sm outline-none focus:border-[#FFC300]" />
           {search && <button onClick={() => setSearch('')} aria-label="Очистити" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-500"><X size={16} /></button>}
         </div>

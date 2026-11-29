@@ -86,6 +86,16 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onLogout, onBackToSite }) => {
   // "Категорії" now live inside "Товари" (left column), so an old saved tab opens there
   const [activeTab, setActiveTabState] = useState<string>(() => { try { const t = sessionStorage.getItem('admin_tab') || 'orders'; return t === 'categories' ? 'tyres' : ['ai', 'photos', 'seoai', 'seo', 'promo', 'articles'].includes(t) ? 'orders' : t; } catch { return 'orders'; } });
   const setActiveTab = (t: string) => { setActiveTabState(t); try { sessionStorage.setItem('admin_tab', t); } catch { /* private mode */ } window.scrollTo({ top: 0 }); };
+  // a product clicked in the statistics: open «Товари» with it found
+  useEffect(() => {
+    const on = (e: Event) => {
+      try { sessionStorage.setItem('admin_products_q', String((e as CustomEvent).detail || '')); } catch { /* private mode */ }
+      setActiveTab('tyres');
+      window.dispatchEvent(new Event('admin-products-q'));
+    };
+    window.addEventListener('admin-open-products', on);
+    return () => window.removeEventListener('admin-open-products', on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [accessStatus, setAccessStatus] = useState<AccessStatus>('loading');
   const [currentUserEmail, setCurrentUserEmail] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);

@@ -10,12 +10,13 @@ import {
   deleteTopic, deletePost, fetchOwnIds, postTree, fetchMe, fetchUnread, fetchRepliesUnread, repliesPath, userPath, messagesPath, rootSections, childSections, sectionChain, sectionSlugs, sectionName,
   type ForumSection, type ForumTopic, type ForumPost,
 } from '../../forum';
-import { Body, Photos, Author, Avatar, AvatarPicker, MessageForm, when, whenShort } from './forumParts';
+import { Body, ArticleBody, Photos, Author, Avatar, AvatarPicker, MessageForm, when, whenShort } from './forumParts';
 import { ProfileView, MessagesView } from './ForumPeople';
 import RepliesView from './RepliesView';
 import LiveTopic from './LiveTopic';
 import LivePost from './LivePost';
 import AnalogsView from './AnalogsView';
+import ForumHome from './ForumHome';
 import { fetchAnalogs, analogsPath, type Analog } from '../../forumAnalogs';
 
 const sectionHref = (slug: string) => `/forum?c=${slug}`;
@@ -108,7 +109,6 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
   const [editing, setEditing] = useState<'topic' | number | null>(null);
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const [qs, setQs] = useState(() => window.location.search);
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const userId = auth.session?.user?.id as string | undefined;
@@ -177,14 +177,6 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
     if (!topic || !/^(kytay|viyskovi)/.test(topic.category)) return;
     fetchAnalogs().then(all => setAnalogOf(all.find(a => a.topic_id === topic.id) || null), () => undefined);
   }, [topic?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // search over all topics (title), a moment after typing stops
-  const [searchResults, setSearchResults] = useState<ForumTopic[] | null>(null);
-  useEffect(() => {
-    const q = search.trim();
-    if (q.length < 2) { setSearchResults(null); return; }
-    const t = setTimeout(() => { fetchTopics({ search: q, limit: 50 }).then(setSearchResults, () => setSearchResults([])); }, 350);
-    return () => clearTimeout(t);
-  }, [search]);
 
   const back = (
     <button onClick={() => (route === null && !section ? onBack() : window.history.length > 1 ? window.history.back() : navigateTo('/forum'))}
@@ -265,7 +257,7 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
                   <div className="mt-3"><Body text={topic.body} /></div>
                 </details>
               </>
-            ) : <div className="mt-4"><Body text={topic.body} /></div>}
+            ) : <div className="mt-4"><ArticleBody text={topic.body} /></div>}
             <Photos urls={topic.images} />
             {(isStaff || own.topic) && (
               <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-zinc-800">
@@ -351,53 +343,29 @@ const ForumPage: React.FC<{ auth: AuthState; isStaff: boolean; onBack: () => voi
       </>
     );
   } else {
-    // the forum's front page: every section with its subsections, then the latest topics
+    // the forum's front page: one search, my car, tiles of the sections, new / popular topics
     content = (
-      <>
-        <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
-          <div>
-            <h1 className="text-2xl md:text-4xl font-black uppercase">Форум автомобілістів</h1>
-            <p className="text-zinc-400 text-sm mt-1">Питайте, діліться досвідом і порадами: шини, диски, акумулятори, ремонт.</p>
-          </div>
-          {newTopicButton}
-        </div>
-        <AnalogsTile />
-        {userId && (
-          <details className="mb-4 bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-            <summary className="cursor-pointer text-sm font-bold text-zinc-300">Ваш значок на форумі — оберіть прикольну іконку або поставте своє фото</summary>
-            <div className="mt-3"><AvatarPicker userId={userId} name={auth.session?.user?.user_metadata?.full_name || auth.session?.user?.email || '?'} /></div>
-          </details>
-        )}
-        <div className="relative mb-6">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Пошук по темах форуму"
-            className="w-full h-11 bg-zinc-900 border border-zinc-800 rounded-xl pl-9 pr-3 text-white outline-none focus:border-[#FFC300]" />
-        </div>
-        {searchResults ? (
-          searchResults.length ? <ul className="space-y-2">{searchResults.map(t => <TopicRow key={t.id} t={t} all={sections} showSection />)}</ul>
-            : <p className="text-zinc-400 py-8 text-center">Нічого не знайдено. Спробуйте інше слово або створіть нову тему.</p>
-        ) : (
-          <>
-            <div className="space-y-4 mb-8">
-              {rootSections(sections).map(r => (
-                <section key={r.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-                  <a href={sectionHref(r.slug)} onClick={linkClick(sectionHref(r.slug))} className="flex items-center justify-between px-4 py-3 bg-zinc-800/60 hover:bg-zinc-800">
-                    <span className="font-black uppercase tracking-tight text-white">{r.name}</span>
-                    <span className="text-[11px] text-zinc-400">{sumStats(stats, sectionSlugs(sections, r.slug)).topics} тем <ChevronRight size={14} className="inline" /></span>
-                  </a>
-                  <div className="divide-y divide-zinc-800">
-                    {childSections(sections, r.id).map(k => <SectionRow key={k.id} s={k} all={sections} stats={stats} />)}
-                  </div>
-                </section>
-              ))}
+      <ForumHome sections={sections} stats={stats} latest={topics || []} userId={userId} TopicRow={TopicRow}
+        header={(
+          <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
+            <div>
+              <h1 className="text-2xl md:text-4xl font-black uppercase">Форум автомобілістів</h1>
+              <p className="text-zinc-400 text-sm mt-1">Питайте, діліться досвідом: шини, диски, акумулятори, ремонт, аналоги запчастин.</p>
             </div>
-            <h2 className="text-lg font-black uppercase mb-3">Останні теми</h2>
-            {!topics?.length ? <p className="text-zinc-400 py-8 text-center">Тут поки немає тем. Станьте першим!</p> : (
-              <ul className="space-y-2">{topics.map(t => <TopicRow key={t.id} t={t} all={sections} showSection />)}</ul>
+            {newTopicButton}
+          </div>
+        )}
+        extras={(
+          <>
+            <AnalogsTile />
+            {userId && (
+              <details className="mb-4 bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+                <summary className="cursor-pointer text-sm font-bold text-zinc-300">Ваш значок на форумі — оберіть прикольну іконку або поставте своє фото</summary>
+                <div className="mt-3"><AvatarPicker userId={userId} name={auth.session?.user?.user_metadata?.full_name || auth.session?.user?.email || '?'} /></div>
+              </details>
             )}
           </>
-        )}
-      </>
+        )} />
     );
   }
 

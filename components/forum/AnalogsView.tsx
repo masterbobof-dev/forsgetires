@@ -4,7 +4,7 @@ import { linkClick, navigateTo } from '../../navigation';
 import { productPath } from '../../productUrl';
 import { forumPath } from '../../forum';
 import {
-  fetchAnalogs, searchAnalogs, shopMatches, compact, analogsPath, shortModel, nodeInfo, NODES, STATUS, STATUS_ORDER, KINDS,
+  fetchAnalogs, searchAnalogs, rememberModel, shopMatches, compact, analogsPath, shortModel, nodeInfo, NODES, STATUS, STATUS_ORDER, KINDS,
   type Analog, type AnalogStatus, type ShopMatch,
 } from '../../forumAnalogs';
 
@@ -135,6 +135,7 @@ const AnalogsView: React.FC<{ slug: string | null }> = ({ slug }) => {
   const model = modelRows[0];
   useEffect(() => {
     document.title = model ? `Аналоги запчастин ${model.model} — форум «Форсаж»` : 'Аналоги запчастин — довідник форуму «Форсаж»';
+    if (model) rememberModel(model);
   }, [model]);
 
   const filter = (a: Analog) => (!sure || SURE.includes(a.status)) && (!slug || a.model_slug === slug);

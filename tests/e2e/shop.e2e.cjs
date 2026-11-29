@@ -200,11 +200,10 @@ const catalogue = async (browser, url) => {
     await expectPath(page, '/');
   });
 
-  await step(shop, S, 'agro banner product goes first in its section', async () => {
-    await ui.click(page.getByText('Шина 12,4-32 8PR SGP-04 (Kabat)').first());
-    await expectPath(page, '/katalog/shyny-agro');
-    await expectCards(page, 3);
-    await until(async () => assert.equal((await titles(page))[0], 'Шина 12,4-32 8PR SGP-04 (Kabat)'));
+  await step(shop, S, 'no agro banner on the home page (out of season)', async () => {
+    await ui.goto(`${url}/`);
+    await until(async () => assert.ok((await cards(page).count()) > 0, 'cards on the home page'));
+    assert.equal(await page.getByText('Агро та Спецшини').count(), 0);
   });
 
   await shop.context.close();

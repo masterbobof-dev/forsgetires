@@ -28,7 +28,8 @@ async function render(req, res) {
     html = setTag(html, /<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex, follow" />');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, s-maxage=300');
-    return res.status(404).send(html);
+    // a product with a number that is gone from the base was removed for good: 410 tells Google to drop it at once
+    return res.status(id ? 410 : 404).send(html);
   }
 
   const url = `${SITE_URL}${productPath(product)}`;

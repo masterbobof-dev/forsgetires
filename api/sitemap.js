@@ -3,7 +3,7 @@
 //   /sitemap-pages.xml          home, sections, info pages, cities, articles, forum
 //   /sitemap-products-N.xml     goods in stock (own and partner), 5000 per file, by id
 // Served via vercel.json rewrites.
-import { SITE_URL, rest, restAll, escapeXml, productPath, slugify, sendUnavailable, DbUnavailable, forumPath } from './_shop.js';
+import { SITE_URL, rest, escapeXml, productPath, slugify, sendUnavailable, DbUnavailable, forumPath } from './_shop.js';
 import { CITIES, cityPath } from './_cities.js';
 
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : undefined);
@@ -25,20 +25,18 @@ export default async function handler(req, res) {
   try {
     if (!part) {
       // the index: which parts there are
-      // each part says when something in it really changed (not «today» every day: Google stops trusting such dates)
-      const ids = await restAll('tyres?select=id,updated_at,created_at&in_stock=not.is.false&hidden_on_site=not.is.true&order=id');
-      const files = Math.max(1, Math.ceil(ids.length / PER_FILE));
-      const latest = (rows) => rows.reduce((m, r) => { const d = r.updated_at || r.created_at; return d && d > m ? d : m; }, '');
-      let pagesAt = latest(ids);
+      // each part says when something in it really changed (not «today» every day: Google stops trusting such dates);
+      // the base counts the parts and their dates in one quick request
+      const parts = await rest(`rpc/sitemap_parts?p_per=${PER_FILE}`);
+      let pagesAt = parts.reduce((m, r) => (r.lastmod && r.lastmod > m ? r.lastmod : m), '');
       try {
         const [t] = await rest('forum_topics?select=last_reply_at&is_hidden=is.false&order=last_reply_at.desc&limit=1');
         if (t?.last_reply_at > pagesAt) pagesAt = t.last_reply_at;
       } catch (e) { if (e instanceof DbUnavailable) throw e; }
       let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
       xml += `  <sitemap><loc>${SITE_URL}/sitemap-pages.xml</loc>${pagesAt ? `<lastmod>${day(pagesAt)}</lastmod>` : ''}</sitemap>\n`;
-      for (let n = 1; n <= files; n++) {
-        const at = latest(ids.slice((n - 1) * PER_FILE, n * PER_FILE));
-        xml += `  <sitemap><loc>${SITE_URL}/sitemap-products-${n}.xml</loc>${at ? `<lastmod>${day(at)}</lastmod>` : ''}</sitemap>\n`;
+      for (const r of parts.length ? parts : [{ part: 1 }]) {
+        xml += `  <sitemap><loc>${SITE_URL}/sitemap-products-${r.part}.xml</loc>${r.lastmod ? `<lastmod>${day(r.lastmod)}</lastmod>` : ''}</sitemap>\n`;
       }
       return send(res, xml + '</sitemapindex>\n');
     }

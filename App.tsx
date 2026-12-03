@@ -20,8 +20,6 @@ if (/^\/($|katalog\/|p\/|\?)/.test(window.location.pathname)) loadShop();
 const AccountPage = lazy(() => import('./components/AccountPage'));
 const LegalPage = lazy(() => import('./components/LegalPage'));
 const PaymentResult = lazy(() => import('./components/PaymentResult'));
-const DotsGame = lazy(() => import('./components/game/DotsGame'));
-import { inTelegram } from './components/game/telegram';
 const InfoPages = lazy(() => import('./components/InfoPages'));
 const ArticlesPage = lazy(() => import('./components/ArticlesPage'));
 const LocalCityPage = lazy(() => import('./components/LocalCityPage'));
@@ -38,7 +36,7 @@ const PageLoader = () => (
 const PATHS: Record<ViewState, string> = {
   home: '/', admin: '/admin', account: '/account', oferta: '/oferta', privacy: '/privacy', articles: '/statti',
   delivery: '/dostavka-i-oplata', warranty: '/garantiya-i-povernennya', about: '/pro-nas', contacts: '/kontakty', faq: '/faq',
-  city: '/avtozapchastyny-synelnykove', forum: '/forum', payment: '/oplata', game: '/igra',
+  city: '/avtozapchastyny-synelnykove', forum: '/forum', payment: '/oplata',
 };
 const viewFromPath = (path: string): ViewState => {
   const p = path.replace(/\/+$/, '') || '/';
@@ -251,8 +249,6 @@ const App: React.FC = () => {
         return <LegalPage doc={currentView} onBack={goHome} />;
       case 'articles':
         return <ArticlesPage onBack={goHome} />;
-      case 'game':
-        return <DotsGame onBack={goHome} />;
       case 'payment':
         return <PaymentResult onBack={goHome} onPaid={ids => setCartItems(prev => prev.filter(i => !ids.includes(i.id)))} />;
       case 'forum':
@@ -281,10 +277,8 @@ const App: React.FC = () => {
     }
   };
 
-  // the admin panel and the game opened inside Telegram are shown without the shop's header and footer
-  const isAdminView = currentView === 'admin' || (currentView === 'game' && inTelegram());
-  // the game is only for Telegram: opened in an ordinary browser, the address leads to the shop
-  useEffect(() => { if (currentView === 'game' && !inTelegram()) navigate('home', { replace: true }); }, [currentView]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the admin panel is shown without the shop's header and footer
+  const isAdminView = currentView === 'admin';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#09090b] text-white selection:bg-[#FFC300] selection:text-black">

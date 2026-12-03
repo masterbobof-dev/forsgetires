@@ -1,7 +1,7 @@
 import { trackExternal } from '../../externalAnalytics';
 import { supabase } from '../../supabaseClient';
 
-export type AnalyticsEventType = 'page_view' | 'view_item' | 'add_to_cart' | 'add_to_wishlist' | 'search' | 'search_empty' | 'search_fixed' | 'purchase';
+export type AnalyticsEventType = 'page_view' | 'view_item' | 'add_to_cart' | 'add_to_wishlist' | 'search' | 'search_empty' | 'search_fixed' | 'purchase' | 'contact';
 
 const getSessionId = () => {
     let sid = sessionStorage.getItem('analytics_session_id');
@@ -73,7 +73,7 @@ const getGeoInfo = async () => {
 // Search/SEO robots that run the page's JavaScript (AhrefsBot, Semrush, headless browsers...).
 // Their visits are not shoppers: don't count them and don't spend the database on them.
 const IS_BOT = typeof navigator !== 'undefined'
-    && (navigator.webdriver === true || /bot|crawl|spider|slurp|headless|lighthouse/i.test(navigator.userAgent || ''));
+    && (navigator.webdriver === true || /bot|crawl|spider|slurp|headless|lighthouse|google|inspection|preview|render/i.test(navigator.userAgent || ''));
 
 export const logAnalyticsEvent = async (
     eventType: AnalyticsEventType, 
@@ -113,4 +113,34 @@ export const logAnalyticsEvent = async (
         // Silently fail to not interrupt user experience
         console.warn('Analytics logging failed:', e);
     }
+};
+
+/** which way of contacting the shop a link is (null = not a contact link) */
+const contactChannel = (href: string): string | null => {
+    const h = href.toLowerCase();
+    if (h.startsWith('tel:')) return 'Телефон';
+    if (h.startsWith('viber:') || h.includes('viber.com') || h.includes('vb.me')) return 'Viber';
+    if (h.startsWith('tg:') || /\/\/(t\.me|telegram\.me)\//.test(h)) return 'Telegram';
+    if (h.startsWith('mailto:')) return 'Пошта';
+    if (h.includes('instagram.com')) return 'Instagram';
+    if (h.includes('facebook.com') || h.includes('m.me/')) return 'Facebook';
+    if (h.includes('google.com/maps') || h.includes('maps.app.goo.gl') || h.includes('goo.gl/maps')) return 'Карта (як доїхати)';
+    return null;
+};
+
+/**
+ * Counts taps on the shop's phone, Viber, Telegram… anywhere on the site: many buyers do not order online but call.
+ * The product page they called from is kept too. Staff pages (admin) are not counted.
+ */
+export const watchContactClicks = () => {
+    if (typeof document === 'undefined' || (window as any).__contactWatch) return;
+    (window as any).__contactWatch = true;
+    document.addEventListener('click', (e) => {
+        const a = (e.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+        if (!a || window.location.pathname.startsWith('/admin')) return;
+        const ch = contactChannel(a.getAttribute('href') || '');
+        if (!ch) return;
+        const product = window.location.pathname.match(/^\/p\/(\d+)/)?.[1];
+        logAnalyticsEvent('contact', product, ch, window.location.pathname);
+    }, true);
 };

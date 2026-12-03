@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
-import { ChevronRight, Users, Eye, ShoppingCart, CheckCircle, Search, MapPin, Smartphone, Globe, Clock, Loader2, Heart, Package, FileText, Share2 } from 'lucide-react';
+import { ChevronRight, Phone, Users, Eye, ShoppingCart, CheckCircle, Search, MapPin, Smartphone, Globe, Clock, Loader2, Heart, Package, FileText, Share2 } from 'lucide-react';
 
 type Row = { name: string; n: number; id?: string | null };
 
 /** open the admin «Товари» with this product (by its number) or with these search words */
 export const openInProducts = (q: string) => window.dispatchEvent(new CustomEvent('admin-open-products', { detail: q }));
 type Data = {
-  totals: { visitors: number; page_views: number; viewers: number; carters: number; buyers: number; searches: number };
+  totals: { visitors: number; page_views: number; viewers: number; carters: number; buyers: number; searches: number; contacts?: number };
   orders: { count: number; sum: number };
   by_day: { d: string; visitors: number; views: number }[];
   by_hour: { h: number; n: number }[];
-  regions?: Row[]; interests?: Row[];
+  regions?: Row[]; interests?: Row[]; contacts?: Row[]; contact_from?: Row[];
   cities: Row[]; countries: Row[]; devices: Row[]; os: Row[]; browsers: Row[]; sources: Row[];
   viewed: Row[]; carted: Row[]; wished: Row[]; searched: Row[]; pages: Row[]; ordered: Row[]; order_cities: Row[];
 };
@@ -107,11 +107,12 @@ const VisitorStats: React.FC = () => {
       {loading && !data ? <div className="py-10 flex justify-center"><Loader2 className="animate-spin text-[#FFC300]" /></div> : data && t && (
         <div className={`space-y-4 ${loading ? 'opacity-50' : ''}`}>
           {/* The path of a visitor: came → looked at a product → put in the cart → ordered */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
             {[
               { l: 'Зайшли на сайт', v: t.visitors, s: `${t.page_views} переглядів сторінок`, i: <Users size={18} /> },
               { l: 'Дивились товар', v: t.viewers, s: `${pct(t.viewers, t.visitors)} відвідувачів`, i: <Eye size={18} /> },
               { l: 'Поклали в кошик', v: t.carters, s: `${pct(t.carters, t.visitors)} відвідувачів`, i: <ShoppingCart size={18} /> },
+              { l: "Зв'язались (телефон, Viber…)", v: t.contacts || 0, s: `${pct(t.contacts || 0, t.visitors)} відвідувачів`, i: <Phone size={18} /> },
               { l: 'Замовлень', v: data.orders.count, s: `на ${Math.round(data.orders.sum).toLocaleString('uk-UA')} грн`, i: <CheckCircle size={18} /> },
               { l: 'Шукали на сайті', v: t.searches, s: 'пошукових запитів', i: <Search size={18} /> },
             ].map(k => (
@@ -146,6 +147,8 @@ const VisitorStats: React.FC = () => {
             <List title="Чим цікавляться (розділи)" icon={<Eye size={15} />} rows={data.interests || []} unit="відв." empty="Поки немає даних" />
             <List title="Звідки прийшли" icon={<Share2 size={15} />} rows={data.sources} empty="Збирається з сьогоднішнього дня" />
             <List title="Пристрої" icon={<Smartphone size={15} />} rows={data.devices} label={s => DEVICE[s] || s} />
+            <List title="Як з вами зв'язувались" icon={<Phone size={15} />} rows={data.contacts || []} unit="людей" empty="Ще ніхто не натискав телефон чи месенджер (рахуємо з 3 грудня)" />
+            <List title="З якої сторінки зв'язувались" icon={<Phone size={15} />} rows={data.contact_from || []} unit="людей" empty="Поки немає даних" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : null)} />
             <List title="Що дивляться (товари)" icon={<Eye size={15} />} rows={data.viewed} unit="разів" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
             <List title="Що кладуть у кошик" icon={<ShoppingCart size={15} />} rows={data.carted} unit="разів" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />
             <List title="Що замовляють" icon={<Package size={15} />} rows={data.ordered} unit="шт" open={r => (r.id && /^\d+$/.test(r.id) ? `#${r.id}` : r.name)} />

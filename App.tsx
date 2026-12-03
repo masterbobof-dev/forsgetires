@@ -8,7 +8,7 @@ import { Loader2, ShieldAlert, LogOut } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { settingsRows } from './publicSettings';
 import { useAuth } from './useAuth';
-import { logAnalyticsEvent } from './components/admin/analytics';
+import { logAnalyticsEvent, watchContactClicks } from './components/admin/analytics';
 import { CustomerAuthModal, StaffLogin } from './components/auth/AuthForms';
 import { initExternalAnalytics } from './externalAnalytics';
 
@@ -139,6 +139,8 @@ const App: React.FC = () => {
 
   // Google Analytics / Meta Pixel (only if their IDs are set in settings)
   useEffect(() => { if (viewFromPath(window.location.pathname) !== 'admin') initExternalAnalytics(); }, []);
+  // taps on the phone / Viber / Telegram are counted (shown in the admin statistics)
+  useEffect(() => { watchContactClicks(); }, []);
 
   // Dynamic SEO loader
   useEffect(() => {

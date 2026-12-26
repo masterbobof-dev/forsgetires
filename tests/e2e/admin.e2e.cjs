@@ -27,8 +27,8 @@ const openProducts = async (shop, ui, url) => {
 
 // ---------------------------------------------------------------------------------------------
 const browse = async (browser, url) => {
-  const shop = await openShop(browser, url, { user: OWNER(), viewport: { width: 1440, height: 900 }, tables: withBarcode });
-  const { page } = shop;
+  const shop = await openShop(browser, url, { user: OWNER(), viewport: { width: 1440, height: 900 }, tables: (t) => { withBarcode(t); t.tyres.forEach((x) => { x.is_hot = false; }); } });
+  const { page, fake } = shop;
   const ui = actions(shop);
   const S = 'admin-goods';
 
@@ -138,6 +138,15 @@ const browse = async (browser, url) => {
     const [download] = await Promise.all([page.waitForEvent('download'), ui.click(page.getByTitle('Вивантажити в Excel'))]);
     const text = fs.readFileSync(await download.path(), 'utf8');
     assert.equal(text.replace(/^﻿/, '').split('\r\n')[0], '"Код";"Назва";"Бренд";"Категорія";"Ціна, грн";"Залишок";"В наявності"');
+  });
+
+  await step(shop, S, 'a product is made a «hit» and back', async () => {
+    await ui.click(page.getByRole('button', { name: /Зробити хітом/ }).first());
+    await until(async () => assert.equal(fake.tables.tyres.filter((t) => t.is_hot).length, 1, 'one hit saved'));
+    await ui.click(page.getByRole('button', { name: /Лише хіти/ }));
+    await expectRows(page, 1);
+    await ui.click(page.getByRole('button', { name: /🔥 Хіт$/ }).first());
+    await until(async () => assert.equal(fake.tables.tyres.filter((t) => t.is_hot).length, 0, 'hit removed'));
   });
 
   await shop.context.close();

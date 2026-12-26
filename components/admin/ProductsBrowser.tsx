@@ -21,10 +21,10 @@ const copyText = (text: string) => {
   };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback); else fallback();
 };
-const FIELDS = 'id, title, slug, price, manufacturer, catalog_number, product_number, stock_quantity, in_stock, on_order, lead_days, image_url, image_thumb_url, category_id, program_product_id';
+const FIELDS = 'id, title, slug, is_hot, price, manufacturer, catalog_number, product_number, stock_quantity, in_stock, on_order, lead_days, image_url, image_thumb_url, category_id, program_product_id';
 
 interface Row {
-  id: number; title: string; slug: string | null; price: string | null; manufacturer: string | null; catalog_number: string | null;
+  id: number; title: string; slug: string | null; is_hot: boolean | null; price: string | null; manufacturer: string | null; catalog_number: string | null;
   product_number: string | null; stock_quantity: number | null; in_stock: boolean | null; on_order: boolean | null; lead_days: string | null;
   image_url: string | null; image_thumb_url: string | null; category_id: number | null; program_product_id: string | null;
 }
@@ -70,6 +70,7 @@ const ProductsBrowser: React.FC = () => {
   const [photo, setPhoto] = useState<'all' | 'with' | 'without'>('all');
   const [sort, setSort] = useState<Sort>('newest');
   const [onlyStock, setOnlyStock] = useState(false);
+  const [onlyHot, setOnlyHot] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -110,6 +111,7 @@ const ProductsBrowser: React.FC = () => {
     if (photo === 'with') query = query.not('image_url', 'is', null).neq('image_url', '');
     if (photo === 'without') query = query.or('image_url.is.null,image_url.eq.');
     if (onlyStock) query = query.neq('in_stock', false).gt('stock_quantity', 0);
+    if (onlyHot) query = query.eq('is_hot', true);
     if (sort === 'price_desc') query = query.order('price_num', { ascending: false, nullsFirst: false });
     else if (sort === 'price_asc') query = query.order('price_num', { ascending: true, nullsFirst: false });
     else if (sort === 'name') query = query.order('title');
@@ -120,9 +122,17 @@ const ProductsBrowser: React.FC = () => {
     setPage(p);
     setLoading(false);
   };
-  useEffect(() => { if (categories.length || dbReady) load(0); }, [q, catId, photo, sort, onlyStock, categories]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (categories.length || dbReady) load(0); }, [q, catId, photo, sort, onlyStock, onlyHot, categories]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (c: ProductCategory | null, close: boolean) => { setCatId(c?.id ?? null); if (close) setMenuOpen(false); };
+  const toggleHot = async (r: Row) => {
+    const on = !r.is_hot;
+    setRows(prev => prev.map(x => (x.id === r.id ? { ...x, is_hot: on } : x)));
+    const { error } = await supabase.from('tyres').update({ is_hot: on }).eq('id', r.id);
+    if (error) { setRows(prev => prev.map(x => (x.id === r.id ? { ...x, is_hot: !on } : x))); setToast('Не вдалося зберегти, спробуйте ще раз'); }
+    else setToast(on ? 'Додано в хіти — на сайті зʼявиться за хвилину' : 'Прибрано з хітів');
+    setTimeout(() => setToast(''), 2200);
+  };
   const copy = (text: string, what = 'Скопійовано') => { copyText(text); setToast(`${what}: ${text.length > 40 ? text.slice(0, 40) + '…' : text}`); setTimeout(() => setToast(''), 1800); };
   const catName = (id: number | null) => categories.find(c => c.id === id)?.name || '';
   const roots = useMemo(() => getRootCategories(categories), [categories]);
@@ -151,7 +161,7 @@ const ProductsBrowser: React.FC = () => {
             className="w-full h-11 bg-zinc-900 border border-zinc-800 rounded-xl pl-9 pr-9 text-white text-sm outline-none focus:border-[#FFC300]" />
           {search && <button onClick={() => setSearch('')} aria-label="Очистити" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-500"><X size={16} /></button>}
         </div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <select value={photo} onChange={e => setPhoto(e.target.value as typeof photo)} aria-label="Фото"
             className={`h-10 bg-zinc-900 border rounded-xl px-2 text-xs font-bold outline-none ${photo !== 'all' ? 'border-[#FFC300] text-[#FFC300]' : 'border-zinc-800 text-white'}`}>
             <option value="all">Фото: всі</option><option value="with">З фото</option><option value="without">Без фото</option>
@@ -161,6 +171,9 @@ const ProductsBrowser: React.FC = () => {
           </select>
           <button onClick={() => setOnlyStock(!onlyStock)} className={`h-10 rounded-xl border text-xs font-bold ${onlyStock ? 'border-emerald-500 text-emerald-400 bg-emerald-500/10' : 'border-zinc-800 text-zinc-300 bg-zinc-900'}`}>
             {onlyStock ? '✓ ' : ''}В наявності
+          </button>
+          <button onClick={() => setOnlyHot(!onlyHot)} className={`h-10 rounded-xl border text-xs font-bold ${onlyHot ? 'border-orange-500 text-orange-400 bg-orange-500/10' : 'border-zinc-800 text-zinc-300 bg-zinc-900'}`}>
+            {onlyHot ? '✓ ' : ''}🔥 Лише хіти
           </button>
         </div>
       </div>
@@ -251,7 +264,7 @@ const ProductsBrowser: React.FC = () => {
         </div>
       )}
 
-      <p className="text-[11px] text-zinc-500 mb-3">Назву, кількість, фото, штрихкод, ціну і склад змінюють у програмі — тут лише пошук і перегляд. Натисніть на назву, артикул або штрихкод, щоб скопіювати.</p>
+      <p className="text-[11px] text-zinc-500 mb-3">Назву, кількість, фото, штрихкод, ціну і склад змінюють у програмі — тут лише пошук, перегляд і позначка «🔥 Хіт». Натисніть на назву, артикул або штрихкод, щоб скопіювати.</p>
 
       {loading && rows.length === 0 ? <div className="py-16 flex justify-center"><Loader2 className="animate-spin text-[#FFC300]" size={36} /></div>
         : rows.length === 0 ? <p className="py-16 text-center text-zinc-500">Нічого не знайдено</p> : (
@@ -278,6 +291,11 @@ const ProductsBrowser: React.FC = () => {
                       : <span className={`text-[11px] font-bold rounded-lg px-2 py-0.5 border ${qty > 0 ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-red-400 bg-red-500/10 border-red-500/30'}`}>{qty > 0 ? `Залишок: ${qty} шт` : 'Немає'}</span>}
                     {hidden && <span className="text-[11px] font-bold text-zinc-400 border border-zinc-700 rounded-lg px-2 py-0.5">не показується на сайті</span>}
                     {r.category_id && <span className="text-[11px] font-bold text-sky-400">{catName(r.category_id)}</span>}
+                    {/* «Хіт»: an orange mark on the site, the product goes into «Хіти та акції» and first in its section */}
+                    <button onClick={() => toggleHot(r)} title={r.is_hot ? 'Прибрати з хітів' : 'Зробити хітом на сайті'}
+                      className={`text-[11px] font-bold rounded-lg px-2 py-0.5 border ${r.is_hot ? 'text-white bg-orange-600 border-orange-600' : 'text-zinc-400 border-zinc-700 hover:border-orange-500 hover:text-orange-400'}`}>
+                      🔥 {r.is_hot ? 'Хіт' : 'Зробити хітом'}
+                    </button>
                   </div>
                 </div>
                 <div className="flex flex-col items-end justify-between shrink-0">
